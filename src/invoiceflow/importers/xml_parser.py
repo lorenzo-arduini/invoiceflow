@@ -15,8 +15,19 @@ import xml.etree.ElementTree as ET
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from invoiceflow.model import Invoice, Line, Party, Payment, VatSummary
+from invoiceflow.model import (
+    Adjustment,
+    Invoice,
+    Line,
+    Party,
+    Payment,
+    PensionContribution,
+    VatSummary,
+)
 from invoiceflow.money import to_cents
+
+# ImportoBollo may be left out, because the stamp duty on an invoice is a fixed amount.
+STAMP_DUTY_CENTS = 200
 
 
 class InvoiceFormatError(ValueError):
@@ -70,6 +81,10 @@ def _invoice(
             to_cents(_decimal(_required(element, "ImportoRitenuta")))
             for element in general.findall("DatiRitenuta")
         ),
+        bollo_cents=_stamp_duty(general),
+        casse=tuple(_pension(element) for element in general.findall("DatiCassaPrevidenziale")),
+        sconti=_adjustments(general),
+        arrotondamento_cents=to_cents(_decimal(_text(general, "Arrotondamento") or "0")),
         cedente=cedente,
         cessionario=cessionario,
         lines=[_line(element) for element in goods.findall("DettaglioLinee")],
@@ -107,6 +122,38 @@ def _party(element: ET.Element) -> Party:
     )
 
 
+def _stamp_duty(general: ET.Element) -> int:
+    if general.find("DatiBollo") is None:
+        return 0
+    amount = _optional(general, "DatiBollo/ImportoBollo")
+    return STAMP_DUTY_CENTS if amount is None else to_cents(_decimal(amount))
+
+
+def _pension(element: ET.Element) -> PensionContribution:
+    return PensionContribution(
+        tipo=_required(element, "TipoCassa"),
+        aliquota=_decimal(_required(element, "AlCassa")),
+        importo_cents=to_cents(_decimal(_required(element, "ImportoContributoCassa"))),
+        aliquota_iva=_decimal(_required(element, "AliquotaIVA")),
+        natura=_text(element, "Natura"),
+    )
+
+
+def _adjustments(element: ET.Element) -> tuple[Adjustment, ...]:
+    """The discounts and surcharges of a line, or of the document, in the order written."""
+    found = []
+    for child in element.findall("ScontoMaggiorazione"):
+        percentuale, importo = _optional(child, "Percentuale"), _optional(child, "Importo")
+        found.append(
+            Adjustment(
+                tipo=_required(child, "Tipo"),
+                percentuale=None if percentuale is None else _decimal(percentuale),
+                importo=None if importo is None else _decimal(importo),
+            )
+        )
+    return tuple(found)
+
+
 def _line(element: ET.Element) -> Line:
     quantita = _optional(element, "Quantita")
     return Line(
@@ -118,6 +165,7 @@ def _line(element: ET.Element) -> Line:
         prezzo_totale=_decimal(_required(element, "PrezzoTotale")),
         aliquota_iva=_decimal(_required(element, "AliquotaIVA")),
         natura=_text(element, "Natura"),
+        sconti=_adjustments(element),
     )
 
 
@@ -128,6 +176,7 @@ def _summary(element: ET.Element) -> VatSummary:
         imposta_cents=to_cents(_decimal(_required(element, "Imposta"))),
         esigibilita_iva=_text(element, "EsigibilitaIVA"),
         natura=_text(element, "Natura"),
+        arrotondamento=_decimal(_text(element, "Arrotondamento") or "0"),
     )
 
 

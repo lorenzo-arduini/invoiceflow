@@ -311,9 +311,12 @@ def _facts(invoice: Invoice) -> tuple[object, ...]:
         invoice.data,
         invoice.numero,
         invoice.importo_totale_cents,
+        (invoice.ritenuta_cents, invoice.bollo_cents, invoice.arrotondamento_cents),
+        invoice.casse,
+        invoice.sconti,
         [(x.numero_linea, x.quantita, x.prezzo_unitario, x.prezzo_totale, x.aliquota_iva,
-          x.natura) for x in invoice.lines],
-        [(x.aliquota_iva, x.imponibile_cents, x.imposta_cents, x.natura)
+          x.natura, x.sconti) for x in invoice.lines],
+        [(x.aliquota_iva, x.imponibile_cents, x.imposta_cents, x.natura, x.arrotondamento)
          for x in invoice.vat_summary],
         [(x.modalita, x.data_scadenza, x.importo_cents) for x in invoice.payments],
     )

@@ -9,7 +9,7 @@ from invoiceflow.checks import check_invoice, iban_is_valid, partita_iva_is_vali
 from invoiceflow.checks.evaluate import evaluate, main
 from invoiceflow.generator import DatasetConfig, generate_dataset, write_dataset
 from invoiceflow.importers.xml_parser import parse_invoices
-from invoiceflow.model import Invoice
+from invoiceflow.model import Adjustment, Invoice, PensionContribution
 
 SAMPLE = Path(__file__).parent.parent / "fixtures" / "IT01234567897_00001.xml"
 
@@ -196,3 +196,108 @@ def test_evaluation_on_a_generated_dataset(
     assert result.false_alarms == []
     assert main([str(tmp_path)]) == 0
     assert "false alarms: 0" in capsys.readouterr().out
+
+
+# ---- discounts, pension contributions, stamp duty, rounding ---------------------------------
+
+
+def percent(value: str, tipo: str = "SC") -> Adjustment:
+    return Adjustment(tipo=tipo, percentuale=Decimal(value))
+
+
+@pytest.mark.parametrize(
+    ("sconti", "total"),
+    [
+        ((percent("10.00"),), "81.00"),
+        ((percent("10.00"), percent("5.00")), "76.95"),  # one after the other, not 15%
+        ((percent("10.00", "MG"),), "99.00"),
+        ((Adjustment(tipo="SC", importo=Decimal("0.50")),), "80.00"),  # taken off each unit
+        # when both are written the amount wins
+        ((Adjustment(tipo="SC", percentuale=Decimal(99), importo=Decimal("0.50")),), "80.00"),
+    ],
+)
+def test_line_discounts(sconti: tuple[Adjustment, ...], total: str) -> None:
+    invoice = sample()  # line 1: 20 x 4.50
+    line = replace(invoice.lines[0], sconti=sconti, prezzo_totale=Decimal(total))
+    assert "line_total" not in codes(replace(invoice, lines=[line, invoice.lines[1]]))
+    wrong = replace(line, prezzo_totale=Decimal(total) + Decimal("0.02"))
+    assert "line_total" in codes(replace(invoice, lines=[wrong, invoice.lines[1]]))
+
+
+def test_a_discount_that_was_not_applied_is_reported() -> None:
+    invoice = sample()
+    line = replace(invoice.lines[0], sconti=(percent("10.00"),))  # still 90.00
+    [finding] = check_invoice(replace(invoice, lines=[line, invoice.lines[1]]))
+    assert finding.code == "line_total" and "4.50 before discounts" in finding.message
+
+
+def with_pension() -> Invoice:
+    """The sample with a 4% contribution on the 22% lines: 90.00 + 3.60, VAT 20.59."""
+    invoice = sample()
+    contribution = PensionContribution(
+        tipo="TC01", aliquota=Decimal("4.00"), importo_cents=360, aliquota_iva=Decimal("22.00")
+    )
+    summary = replace(invoice.vat_summary[0], imponibile_cents=9360, imposta_cents=2059)
+    total = 9360 + 2059 + 1800 + 72
+    return replace(
+        invoice,
+        casse=(contribution,),
+        vat_summary=[summary, invoice.vat_summary[1]],
+        importo_totale_cents=total,
+        payments=[replace(invoice.payments[0], importo_cents=total)],
+    )
+
+
+def test_a_pension_contribution_is_part_of_the_taxable_amount() -> None:
+    assert codes(with_pension()) == []
+    findings = check_invoice(replace(with_pension(), casse=()))
+    assert [f.code for f in findings] == ["taxable_amount"]
+
+
+def test_a_pension_contribution_needs_its_vat_summary() -> None:
+    invoice = with_pension()
+    exempt = replace(invoice.casse[0], aliquota_iva=Decimal("0.00"), natura="N4")
+    findings = check_invoice(replace(invoice, casse=(exempt,)))
+    assert any("at 0.00% N4 but no DatiRiepilogo" in finding.message for finding in findings)
+
+
+def test_summary_rounding_is_part_of_the_taxable_amount() -> None:
+    invoice = sample()
+    summary = replace(invoice.vat_summary[0], imponibile_cents=8995, imposta_cents=1979)
+    summaries = [summary, invoice.vat_summary[1]]
+    assert "taxable_amount" in codes(replace(invoice, vat_summary=summaries))
+    summaries[0] = replace(summary, arrotondamento=Decimal("-0.05"))
+    assert "taxable_amount" not in codes(replace(invoice, vat_summary=summaries))
+
+
+def total_and_payment(invoice: Invoice, total: int, paid: int) -> list[str]:
+    payments = [replace(invoice.payments[0], importo_cents=paid)]
+    return codes(replace(invoice, importo_totale_cents=total, payments=payments))
+
+
+def test_stamp_duty_may_or_may_not_be_charged() -> None:
+    invoice = replace(sample(), bollo_cents=200)  # taxable + VAT = 128.52
+    assert total_and_payment(invoice, 13052, 13052) == []
+    assert total_and_payment(invoice, 12852, 12852) == []  # paid by the supplier
+    assert total_and_payment(invoice, 13152, 13152) == ["document_total"]
+    # an extra 2.00 is only fine on an invoice that declares the stamp duty
+    assert total_and_payment(sample(), 13052, 13052) == ["document_total"]
+
+
+def test_document_discount_and_rounding() -> None:
+    discount = Adjustment(tipo="SC", importo=Decimal("28.52"))
+    discounted = replace(sample(), sconti=(discount,))
+    assert total_and_payment(discounted, 10000, 10000) == []
+    assert total_and_payment(discounted, 12852, 12852) == []  # already in the line prices
+    assert total_and_payment(discounted, 11000, 11000) == ["document_total"]
+
+    rounded = replace(sample(), arrotondamento_cents=-2)
+    assert total_and_payment(rounded, 12850, 12850) == []
+    assert total_and_payment(rounded, 12852, 12850) == []  # only the payment is rounded
+    assert total_and_payment(rounded, 12852, 12800) == ["payment_amount"]
+
+
+def test_the_message_lists_the_accepted_totals() -> None:
+    invoice = replace(sample(), bollo_cents=200, importo_totale_cents=20000, payments=[])
+    [finding] = check_invoice(invoice)
+    assert "add up to 128.52 (or 130.52 with" in finding.message

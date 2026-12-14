@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from invoiceflow.importers.xml_parser import InvoiceFormatError, parse_invoices
+from invoiceflow.model import Adjustment, PensionContribution
 
 SAMPLE = Path(__file__).parent.parent / "fixtures" / "IT01234567897_00001.xml"
 
@@ -141,3 +142,69 @@ def test_withholding_taxes_are_added_up() -> None:
     )
     assert parse_invoices(xml)[0].ritenuta_cents == 2160
     assert parse_invoices(SAMPLE.read_bytes())[0].ritenuta_cents == 0
+
+
+def with_document_data(block: bytes) -> bytes:
+    """The sample with block written before ImportoTotaleDocumento."""
+    tag = b"<ImportoTotaleDocumento>"
+    return sample_bytes().replace(tag, block + tag)
+
+
+def test_stamp_duty_amount_may_be_left_out() -> None:
+    virtual = b"<DatiBollo><BolloVirtuale>SI</BolloVirtuale>%s</DatiBollo>"
+    assert parse_invoices(sample_bytes())[0].bollo_cents == 0
+    assert parse_invoices(with_document_data(virtual % b""))[0].bollo_cents == 200
+    amount = virtual % b"<ImportoBollo>16.00</ImportoBollo>"
+    assert parse_invoices(with_document_data(amount))[0].bollo_cents == 1600
+
+
+def test_reads_pension_contributions() -> None:
+    block = (
+        b"<DatiCassaPrevidenziale><TipoCassa>TC01</TipoCassa><AlCassa>4.00</AlCassa>"
+        b"<ImportoContributoCassa>3.60</ImportoContributoCassa><AliquotaIVA>0.00</AliquotaIVA>"
+        b"<Natura>N2.2</Natura></DatiCassaPrevidenziale>"
+    )
+    [invoice] = parse_invoices(with_document_data(block))
+    assert invoice.casse == (
+        PensionContribution(
+            tipo="TC01",
+            aliquota=Decimal(4),
+            importo_cents=360,
+            aliquota_iva=Decimal(0),
+            natura="N2.2",
+        ),
+    )
+
+
+def test_reads_discounts_of_the_document_and_of_a_line() -> None:
+    discount = (
+        b"<ScontoMaggiorazione><Tipo>SC</Tipo><Percentuale>10.00</Percentuale>"
+        b"</ScontoMaggiorazione>"
+    )
+    surcharge = (
+        b"<ScontoMaggiorazione><Tipo>MG</Tipo><Importo>0.12345678</Importo></ScontoMaggiorazione>"
+    )
+    xml = with_document_data(surcharge).replace(
+        b"<PrezzoTotale>90.00", discount + surcharge + b"<PrezzoTotale>90.00"
+    )
+    [invoice] = parse_invoices(xml)
+    ten_percent = Adjustment(tipo="SC", percentuale=Decimal(10))
+    extra = Adjustment(tipo="MG", importo=Decimal("0.12345678"))
+    assert invoice.sconti == (extra,)  # the discounts of the lines are not mixed in
+    assert invoice.lines[0].sconti == (ten_percent, extra)
+    assert invoice.lines[1].sconti == ()
+
+
+def test_reads_both_kinds_of_rounding() -> None:
+    xml = sample_bytes().replace(
+        b"</ImportoTotaleDocumento>",
+        b"</ImportoTotaleDocumento><Arrotondamento>-0.52</Arrotondamento>",
+    )
+    xml = xml.replace(
+        b"<ImponibileImporto>90.00",
+        b"<Arrotondamento>0.00333333</Arrotondamento><ImponibileImporto>90.00",
+    )
+    [invoice] = parse_invoices(xml)
+    assert invoice.arrotondamento_cents == -52
+    assert invoice.vat_summary[0].arrotondamento == Decimal("0.00333333")
+    assert invoice.vat_summary[1].arrotondamento == 0
