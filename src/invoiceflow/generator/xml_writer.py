@@ -4,9 +4,10 @@ Element order follows the official XSD (Schema_del_file_xml_FatturaPA_v1.2.x).
 """
 
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from decimal import Decimal
 
-from invoiceflow.model import Invoice, Party
+from invoiceflow.model import Adjustment, Invoice, Party
 from invoiceflow.money import from_cents
 
 NAMESPACE = "http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2"
@@ -58,6 +59,16 @@ def _party(parent: ET.Element, tag: str, party: Party, regime: str | None) -> No
     _sub(sede, "Nazione", party.nazione)
 
 
+def _adjustments(parent: ET.Element, adjustments: Iterable[Adjustment]) -> None:
+    for adjustment in adjustments:
+        node = _sub(parent, "ScontoMaggiorazione")
+        _sub(node, "Tipo", adjustment.tipo)
+        if adjustment.percentuale is not None:
+            _sub(node, "Percentuale", format_decimal(adjustment.percentuale))
+        if adjustment.importo is not None:
+            _sub(node, "Importo", format_decimal(adjustment.importo))
+
+
 def invoice_to_xml(invoice: Invoice, progressivo_invio: str) -> bytes:
     """UTF-8 encoded FatturaPA XML document for `invoice`."""
     root = ET.Element(f"{{{NAMESPACE}}}FatturaElettronica", versione="FPR12")
@@ -81,8 +92,23 @@ def invoice_to_xml(invoice: Invoice, progressivo_invio: str) -> bytes:
     _sub(documento, "Divisa", invoice.divisa)
     _sub(documento, "Data", invoice.data.isoformat())
     _sub(documento, "Numero", invoice.numero)
+    if invoice.bollo_cents:
+        bollo = _sub(documento, "DatiBollo")
+        _sub(bollo, "BolloVirtuale", "SI")
+        _sub(bollo, "ImportoBollo", format_amount(invoice.bollo_cents))
+    for contribution in invoice.casse:
+        cassa = _sub(documento, "DatiCassaPrevidenziale")
+        _sub(cassa, "TipoCassa", contribution.tipo)
+        _sub(cassa, "AlCassa", format_decimal(contribution.aliquota))
+        _sub(cassa, "ImportoContributoCassa", format_amount(contribution.importo_cents))
+        _sub(cassa, "AliquotaIVA", format_decimal(contribution.aliquota_iva))
+        if contribution.natura:
+            _sub(cassa, "Natura", contribution.natura)
+    _adjustments(documento, invoice.sconti)
     if invoice.importo_totale_cents is not None:
         _sub(documento, "ImportoTotaleDocumento", format_amount(invoice.importo_totale_cents))
+    if invoice.arrotondamento_cents:
+        _sub(documento, "Arrotondamento", format_amount(invoice.arrotondamento_cents))
 
     beni = _sub(body, "DatiBeniServizi")
     for line in invoice.lines:
@@ -94,6 +120,7 @@ def invoice_to_xml(invoice: Invoice, progressivo_invio: str) -> bytes:
         if line.unita_misura:
             _sub(dettaglio, "UnitaMisura", line.unita_misura)
         _sub(dettaglio, "PrezzoUnitario", format_decimal(line.prezzo_unitario))
+        _adjustments(dettaglio, line.sconti)
         _sub(dettaglio, "PrezzoTotale", format_decimal(line.prezzo_totale))
         _sub(dettaglio, "AliquotaIVA", format_decimal(line.aliquota_iva))
         if line.natura:
@@ -103,6 +130,8 @@ def invoice_to_xml(invoice: Invoice, progressivo_invio: str) -> bytes:
         _sub(riepilogo, "AliquotaIVA", format_decimal(summary.aliquota_iva))
         if summary.natura:
             _sub(riepilogo, "Natura", summary.natura)
+        if summary.arrotondamento:
+            _sub(riepilogo, "Arrotondamento", format_decimal(summary.arrotondamento))
         _sub(riepilogo, "ImponibileImporto", format_amount(summary.imponibile_cents))
         _sub(riepilogo, "Imposta", format_amount(summary.imposta_cents))
         if summary.esigibilita_iva:

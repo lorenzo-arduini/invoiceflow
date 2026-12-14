@@ -21,6 +21,22 @@ class Party:
     nazione: str = "IT"
 
 @dataclass(frozen=True, kw_only=True)
+class Adjustment:
+    """ScontoMaggiorazione (ripetuto): su una riga o su tutto il documento."""
+    tipo: str                          # SC = sconto, MG = maggiorazione
+    percentuale: Decimal | None = None
+    importo: Decimal | None = None     # fino a 8 decimali; se presente vale più di percentuale
+
+@dataclass(frozen=True, kw_only=True)
+class PensionContribution:
+    """DatiCassaPrevidenziale (ripetuto): es. il 4% della cassa avvocati, soggetto a IVA."""
+    tipo: str                          # TC01..TC22
+    aliquota: Decimal                  # AlCassa, percentuale
+    importo_cents: int                 # ImportoContributoCassa
+    aliquota_iva: Decimal
+    natura: str = ""                   # obbligatorio se aliquota_iva == 0
+
+@dataclass(frozen=True, kw_only=True)
 class Line:
     """DettaglioLinee (ripetuta)."""
     numero_linea: int
@@ -32,6 +48,7 @@ class Line:
                                        # al centesimo solo la somma (ImponibileImporto)
     aliquota_iva: Decimal              # percentuale, es. Decimal("22.00")
     natura: str = ""                   # N1..N7, obbligatorio se aliquota == 0
+    sconti: tuple[Adjustment, ...] = ()    # applicati in ordine al prezzo unitario
 
 @dataclass(frozen=True, kw_only=True)
 class VatSummary:
@@ -41,6 +58,7 @@ class VatSummary:
     imposta_cents: int                 # Imposta
     esigibilita_iva: str = ""          # I / D / S
     natura: str = ""
+    arrotondamento: Decimal = Decimal(0)   # fino a 8 decimali, anche negativo
 
 @dataclass(frozen=True, kw_only=True)
 class Payment:
@@ -59,6 +77,10 @@ class Invoice:
     numero: str                        # es. "2026/042"
     importo_totale_cents: int | None = None   # ImportoTotaleDocumento è OPZIONALE
     ritenuta_cents: int = 0            # somma di DatiRitenuta/ImportoRitenuta
+    bollo_cents: int = 0               # DatiBollo/ImportoBollo; 0 = nessun bollo
+    casse: tuple[PensionContribution, ...] = ()
+    sconti: tuple[Adjustment, ...] = ()    # sull'intero documento
+    arrotondamento_cents: int = 0      # Arrotondamento sul totale, anche negativo
 
     cedente: Party
     cessionario: Party

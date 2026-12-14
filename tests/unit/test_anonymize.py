@@ -62,6 +62,21 @@ def test_unknown_fields_comments_and_attachments_are_removed() -> None:
         assert secret not in copy
 
 
+def test_discounts_pension_contribution_and_stamp_duty_are_kept() -> None:
+    discount = b"<ScontoMaggiorazione><Tipo>SC</Tipo><Importo>1.00</Importo></ScontoMaggiorazione>"
+    xml = SAMPLE.read_bytes().replace(
+        b"<ImportoTotaleDocumento>",
+        b"<DatiBollo><BolloVirtuale>SI</BolloVirtuale></DatiBollo><DatiCassaPrevidenziale>"
+        b"<TipoCassa>TC01</TipoCassa><AlCassa>4.00</AlCassa>"
+        b"<ImportoContributoCassa>3.60</ImportoContributoCassa><AliquotaIVA>22.00</AliquotaIVA>"
+        b"</DatiCassaPrevidenziale>" + discount + b"<ImportoTotaleDocumento>",
+    )
+    xml = xml.replace(b"<PrezzoTotale>90.00", discount + b"<PrezzoTotale>90.00")
+    [before], [after] = parse_invoices(xml), parse_invoices(anonymize_xml(xml, ANONYMIZER))
+    assert (after.bollo_cents, after.casse, after.sconti) == (200, before.casse, before.sconti)
+    assert after.casse and after.sconti and after.lines[0].sconti == before.lines[0].sconti != ()
+
+
 def test_free_text_in_a_line_is_replaced() -> None:
     [before] = parse_invoices(SAMPLE.read_bytes())
     copy = anonymize_xml(SAMPLE.read_bytes(), ANONYMIZER)

@@ -87,11 +87,13 @@ The archive is `data/invoiceflow.sqlite` unless you pass `DB=`.
 ## What it checks
 
 **Correctness:** each rule comes from the FatturaPA specification.
-- Line totals equal quantity × unit price.
-- Each VAT summary equals its lines, within 1 cent.
+- Line totals equal quantity × unit price, after any discounts and surcharges.
+- Each VAT summary equals its lines plus pension fund contributions (*cassa previdenziale*),
+  within 1 cent.
 - VAT equals taxable amount × rate.
-- The grand total equals taxable amounts plus VAT.
-- Payments add up to the total, or to the total minus withholding tax.
+- The grand total equals taxable amounts plus VAT, with or without the stamp duty (*bollo*),
+  discount and rounding the invoice declares.
+- Payments add up to the total, with or without its declared rounding and withholding tax.
 - VAT number and IBAN check digits are valid.
 - Due dates are not before the invoice date.
 - XML files are valid against the official schema.
@@ -142,7 +144,11 @@ python -m invoiceflow.antifraud.evaluate data/generated/seed12345
 - **Unusual amount:** every invoice that passes raises the limit, so amounts that grow by just
   under 2.5 times at each step are never flagged.
 - **PDFs:** scans are refused (no OCR).  Outside the official SdI layout, item lines are not read.
-- **Not modelled:** stamp duty (*bollo*) and discounts, so invoices using them can get a warning.
+- **Discounts, pension contributions, stamp duty and rounding** are read from XML but not from
+  PDFs, so a PDF using them can still get a warning. They are not stored in the archive or shown
+  in the dashboard yet.
+- **Grand total:** a total that is wrong by exactly the declared stamp duty, discount or rounding
+  is not reported, because the specification does not say whether the total includes them.
 - **Signed files** named `.p7m` without `.xml` are not picked up by the import.
 - **Anonymized copies** keep dates, amounts and invoice numbers, and the look-alike supplier rule
   cannot be measured on them.
