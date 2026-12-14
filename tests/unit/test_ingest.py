@@ -87,7 +87,7 @@ def test_command_line(folder: Path, tmp_path: Path, capsys: pytest.CaptureFixtur
 def test_imports_the_invoices_of_the_generator(
     tmp_path: Path, connection: sqlite3.Connection
 ) -> None:
-    """The contract with part B: every generated invoice is read back unchanged."""
+    """Every generated invoice is read back unchanged."""
     dataset = generate_dataset(DatasetConfig(n_invoices=60, seed=3))
     write_dataset(dataset, tmp_path / "generated")
     report = ingest_folder(tmp_path / "generated" / "invoices", connection)
