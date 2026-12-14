@@ -5,8 +5,7 @@ correct, finds duplicates and flags suspicious ones, such as a known supplier su
 be paid to a new bank account. A Streamlit dashboard shows spending and payments coming due.
 
 It reads Italian e-invoices (FatturaPA XML, including digitally signed `.xml.p7m`) and Italian
-PDF invoices. Written in Python for the Bocconi Software Engineering course (2026), by two
-students.
+PDF invoices.
 
 ## Setup
 
@@ -167,7 +166,6 @@ python -m invoiceflow.antifraud.evaluate data/generated/seed12345
 
 - `make check` runs ruff, `mypy --strict` and the tests, and must pass before every commit.
 - `make cov` shows test coverage.
-- Never commit to `main`: work on a branch and open a pull request, which the other team member
-  reviews and merges.
+- Never commit to `main`: work on a branch and open a pull request.
 - `data/` is git-ignored on purpose. Real invoices, anonymized copies and the anonymizer key
   never go to GitHub.
