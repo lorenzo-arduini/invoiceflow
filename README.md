@@ -1,8 +1,7 @@
 # InvoiceFlow
 
 InvoiceFlow reads the invoices a freelancer or small business receives, checks that each one is
-correct, finds duplicates and flags suspicious ones, such as a known supplier suddenly asking to
-be paid to a new bank account. A Streamlit dashboard shows spending and payments coming due.
+correct and finds duplicates. A Streamlit dashboard shows spending and payments coming due.
 
 It reads Italian e-invoices (FatturaPA XML, including digitally signed `.xml.p7m`) and Italian
 PDF invoices.
@@ -37,14 +36,13 @@ time:
 - spending by month, supplier and category;
 - payments coming due in a chosen period;
 - invoices that failed the checks, as a table you can filter by check;
-- suspicious invoices, grouped by kind of fraud, each with an explanation;
 - invoices uploaded more than once, and which copy is counted;
 - one invoice in detail: header, lines, VAT summary, payments and everything found in it;
 - supplier categories, which you can set and remove.
 
 You can also drop `.xml`, `.xml.p7m` and `.pdf` files on **Add invoices** in the sidebar. They
 are imported and checked on the spot, and a box at the top of the page says what was found in
-each one: a duplicate, a suspicious invoice, failed checks, or all clear. The dashboard starts
+each one: a duplicate, failed checks, or all clear. The dashboard starts
 with an empty archive if none exists yet.
 
 The generator refuses to write into a folder that already holds invoices: choose a new `OUT`.
@@ -75,7 +73,7 @@ saved at import time.
 | `make import IN= [DB=] [CATEGORIES=]` | Read `.xml`, `.xml.p7m` and `.pdf` files into the SQLite archive and check them |
 | `make run` | Start the dashboard, where you can also drop new invoices |
 | `make duplicates [DB=]` | List invoices uploaded more than once |
-| `make frauds [DB=]` | List suspicious invoices, with the reason for each |
+| `make frauds [DB=]` | List suspicious invoices, with the reason for each (not part of the dashboard) |
 | `make anonymize ORIGINALS= ANONYMIZED=` | Make anonymized copies of real invoices |
 | `python -m invoiceflow.checks.evaluate DIR` | Measure the checks on a generated dataset |
 | `python -m invoiceflow.antifraud.evaluate DIR` | Measure the fraud rules on a generated dataset |
@@ -100,7 +98,8 @@ The archive is `data/invoiceflow.sqlite` unless you pass `DB=`.
 **Duplicates:** the same supplier, date and invoice number, even when the number is written
 differently (`2026/007`, `2026-7` and `N. 2026/007` all match).
 
-**Fraud:** these invoices add up correctly but look like a scam.
+**Fraud (not in the dashboard for now):** these rules look for invoices that add up correctly but
+look like a scam. They run only with `make frauds`.
 - **New bank account:** a supplier with at least 3 earlier invoices asks to be paid to an IBAN
   none of them used.
 - **Look-alike supplier:** a new supplier whose name is nearly identical to a known one
@@ -162,7 +161,7 @@ python -m invoiceflow.antifraud.evaluate data/generated/seed12345
 | `src/invoiceflow/storage.py` | The SQLite archive |
 | `src/invoiceflow/checks/` | Correctness checks and the official schema |
 | `src/invoiceflow/duplicates.py` | Duplicate search, grouped by key instead of comparing every pair |
-| `src/invoiceflow/antifraud/` | The three fraud rules |
+| `src/invoiceflow/antifraud/` | The three fraud rules, run only by `make frauds` |
 | `src/invoiceflow/reports.py`, `dashboard.py` | Dashboard figures, and the Streamlit page |
 | `src/invoiceflow/generator/` | Fake invoices with labelled errors, frauds and duplicates |
 | `src/invoiceflow/anonymize.py`, `pdf_redact.py` | Anonymizer for XML, `.p7m` and PDF |

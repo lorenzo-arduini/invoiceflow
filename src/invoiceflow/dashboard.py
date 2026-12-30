@@ -3,8 +3,8 @@
 Reads the SQLite archive filled by the importer. A menu on the left, with icons and grouped in
 sections, opens one page at a time:
 an overview of spending (by month, supplier and category), payments coming due, invoices that
-failed the checks, suspicious invoices (anti-fraud rules), invoices uploaded more than once, one
-invoice in detail and supplier categories.
+failed the checks, invoices uploaded more than once, one invoice in detail and supplier
+categories.
 New invoices (.xml, .xml.p7m, .pdf) can also be dropped in the sidebar: they are imported and
 checked on the spot, and a box at the top of the page says what was found in each one.
 Extra copies of a duplicated invoice are left out of every total, so nothing is counted twice.
@@ -21,31 +21,9 @@ from pathlib import Path
 import streamlit as st
 
 from invoiceflow import reports, storage
-from invoiceflow.antifraud import Flag, find_frauds
 from invoiceflow.checks.finding import Finding
 from invoiceflow.duplicates import ArchivedInvoice, find_duplicates, load_invoices
 from invoiceflow.importers.ingest import IngestReport, ingest_file
-
-# What each anti-fraud rule means, in words a user understands: (title, icon, explanation)
-FRAUD_RULES = {
-    "iban_change": (
-        "New bank account",
-        ":material/account_balance:",
-        "A known supplier asks to be paid to an IBAN it never used before: the classic scam where"
-        " a fraudster copies a real supplier's invoice with their own bank account.",
-    ),
-    "clone_supplier": (
-        "Look-alike supplier",
-        ":material/group:",
-        "A new supplier whose name is almost identical to a known one, but with a different VAT"
-        " number: someone may be impersonating a supplier you trust.",
-    ),
-    "outlier_amount": (
-        "Unusual amount",
-        ":material/trending_up:",
-        "The total is far above anything this supplier invoiced before.",
-    ),
-}
 
 
 def bar_chart(totals: dict[str, int], label: str, biggest_first: bool) -> None:
@@ -103,17 +81,12 @@ def show(connection: sqlite3.Connection) -> None:
     duplicates = find_duplicates(load_invoices(connection))
     extra_copies = {invoice.id for group in duplicates for invoice in group[1:]}
     problems = storage.load_problems(connection)
-    flags = find_frauds(connection)
 
     with_errors = {problem.invoice_id for problem in problems}
-    suspicious_count = len({flag.invoice_id for flag in flags})
 
     # what was found in each invoice, for the "just imported" box and the details page
     original_of = {copy.id: group[0] for group in duplicates for copy in group[1:]}
     findings_of = {problem.invoice_id: problem.findings for problem in problems}
-    flags_of: dict[int, list[Flag]] = {}
-    for flag in flags:
-        flags_of.setdefault(flag.invoice_id, []).append(flag)
     ids = [row[0] for row in connection.execute("SELECT id FROM invoices")]
     summaries = reports.invoice_summaries(connection, set(ids))
     names = {
@@ -125,7 +98,6 @@ def show(connection: sqlite3.Connection) -> None:
         show_outcome(
             names[invoice_id],
             findings_of.get(invoice_id, ()),
-            flags_of.get(invoice_id, []),
             original_of.get(invoice_id),
         )
 
@@ -148,9 +120,6 @@ def show(connection: sqlite3.Connection) -> None:
             st.Page(partial(failed_checks, problems),
                     title=titled("Failed the checks", len(problems)),
                     icon=":material/error:", url_path="failed-checks"),
-            st.Page(partial(suspicious, connection, flags),
-                    title=titled("Suspicious invoices", suspicious_count),
-                    icon=":material/gpp_maybe:", url_path="suspicious"),
             st.Page(partial(duplicates_page, duplicates),
                     title=titled("Duplicates", len(extra_copies)),
                     icon=":material/content_copy:", url_path="duplicates"),
@@ -180,7 +149,7 @@ def show(connection: sqlite3.Connection) -> None:
 
 
 def show_outcome(
-    name: str, findings: tuple[Finding, ...], flags: list[Flag], original: ArchivedInvoice | None
+    name: str, findings: tuple[Finding, ...], original: ArchivedInvoice | None
 ) -> None:
     """What was found in one invoice, in one coloured box per kind of problem."""
     if original is not None:
@@ -189,15 +158,10 @@ def show_outcome(
             f" (file {Path(original.source_path).name}).",
             icon=":material/content_copy:",
         )
-    for flag in flags:
-        title = FRAUD_RULES[flag.rule][0] if flag.rule in FRAUD_RULES else flag.rule
-        st.error(
-            f"**{name}** looks suspicious ({title}): {flag.message}", icon=":material/gpp_maybe:"
-        )
     if findings:
         reasons = "\n".join(f"- {finding.message}" for finding in findings)
         st.warning(f"**{name}** failed the checks:\n\n{reasons}", icon=":material/error:")
-    if original is None and not flags and not findings:
+    if original is None and not findings:
         st.success(f"**{name}** passed every check.", icon=":material/check_circle:")
 
 
@@ -289,29 +253,6 @@ def invoice_details(
     with payments:
         st.subheader("Payments")
         st.dataframe(detail.payments, hide_index=True)
-
-
-def suspicious(connection: sqlite3.Connection, flags: list[Flag]) -> None:
-    if not flags:
-        st.success("No invoice looks suspicious.")
-        return
-    st.caption("These invoices add up correctly but look like a scam. Click one to see why.")
-    invoices = reports.invoice_summaries(connection, {flag.invoice_id for flag in flags})
-    by_rule: dict[str, list[Flag]] = {}
-    for flag in flags:
-        by_rule.setdefault(flag.rule, []).append(flag)
-    rules = [rule for rule in FRAUD_RULES if rule in by_rule]
-    tabs = st.tabs([f"{FRAUD_RULES[rule][0]} ({len(by_rule[rule])})" for rule in rules])
-    for tab, rule in zip(tabs, rules, strict=True):
-        title, icon, explanation = FRAUD_RULES[rule]
-        with tab:
-            st.info(explanation, icon=icon)
-            for flag in sorted(by_rule[rule], key=lambda f: invoices[f.invoice_id].data):
-                invoice = invoices[flag.invoice_id]
-                label = (f"{invoice.data} · {invoice.supplier} · invoice {invoice.numero}"
-                         f" · {reports.euros(invoice.total_cents)}")
-                with st.expander(label, icon=icon):
-                    st.write(flag.message)
 
 
 def duplicates_page(duplicates: list[list[ArchivedInvoice]]) -> None:
