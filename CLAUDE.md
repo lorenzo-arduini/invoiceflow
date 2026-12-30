@@ -5,7 +5,7 @@ Guidance for Claude Code (and humans) working in this repository.
 ## Project
 
 **InvoiceFlow** reads the invoices of a freelancer or small business, checks they are correct, and
-flags suspicious ones (e.g. a known supplier suddenly changing IBAN).
+finds duplicates.
 
 ### Scope
 
@@ -20,7 +20,8 @@ Core — finish and test first:
 4. **Archive and dashboard**: SQLite database + Streamlit UI (spend by month, supplier, category;
    invoices coming due).
 
-Anti-fraud — the original part, added one rule at a time, each flag must explain *why*:
+Anti-fraud — out of the pipeline for now: the code and its tests stay, but the dashboard does not
+use them (only `make frauds` does). Each flag must explain *why*:
 - IBAN different from the one this supplier usually uses;
 - supplier with a near-identical name to a known one but different VAT number or IBAN;
 - VAT number that doesn't exist, checked via the EU VIES API (cache results; if VIES is down,
@@ -60,7 +61,7 @@ Without an activated venv: `make check PYTHON=.venv/bin/python`.
 
 - `src/invoiceflow/importers/` — XML, `.p7m`, PDF readers
 - `src/invoiceflow/checks/` — arithmetic, VAT number, IBAN, date checks
-- `src/invoiceflow/antifraud/` — fraud rules
+- `src/invoiceflow/antifraud/` — fraud rules (not used by the dashboard)
 - `src/invoiceflow/generator/` — fake-invoice generator (labelled errors, duplicates, frauds)
 - `src/invoiceflow/money.py` — money helpers (integer cents / `Decimal`)
 - `src/invoiceflow/dashboard.py` — Streamlit entry point
