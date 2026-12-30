@@ -31,21 +31,10 @@ Out of scope: sending to SdI, bank connections, automatic payments, full tax man
 
 ### Progress and next steps
 
-1. **Done (Dec 2026):** discounts, pension contributions, stamp duty and rounding are read from
-   XML and used by the checks. Still missing: reading them from PDFs, storing them in the archive
-   and showing them in the dashboard (part of step 2).
-2. **Next:** keep the original file of every invoice (also the ones dropped on the dashboard,
-   which today keep only their name), add a version number to the database so it upgrades
-   without being deleted, and store and show the fields of step 1.
-3. Currencies, suppliers without a VAT number, and taxes other than VAT.
-4. A precise PDF parser, measured on a set of real invoices: fields read correctly, and fields
-   read wrong without a warning. Plan: embedded XML (Factur-X/ZUGFeRD) when present, then
-   pdfplumber with word positions, then Docling for scans and hard tables; the checks decide
-   whether a result is trusted or shown for review. Needs real PDFs first, mostly foreign ones.
+The next steps, in order, and the known bugs are in [ROADMAP.md](ROADMAP.md).
 
-Known bugs, not fixed yet:
-- spending totals add up amounts in different currencies (`reports.py` ignores `divisa`);
-- "Coming due" lists the payments of credit notes (TD04) as money owed.
+Done (Dec 2026): discounts, pension contributions, stamp duty and rounding are read from XML and
+used by the checks.
 
 ## Commands
 
