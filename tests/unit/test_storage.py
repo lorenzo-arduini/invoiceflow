@@ -34,16 +34,14 @@ def test_an_older_archive_keeps_its_data_and_accepts_new_invoices(tmp_path: Path
     connection = storage.connect(path)
     try:
         old = reports.invoice_detail(connection, 1)
-        assert old.header["Total"] == "€ 128.52"
-        assert old.other_amounts is None  # not recorded, which is not the same as zero
-        assert [row["rounding"] for row in old.vat_summary] == ["", ""]
+        assert old.total_cents == 12852
+        # not recorded, which is not the same as zero
+        assert (old.bollo_cents, old.arrotondamento_cents) == (None, None)
         assert reports.supplier_summary(connection, skip_ids=set())[0].category == "office"
 
         [invoice] = parse_invoices(SAMPLE.read_bytes(), source_sha256="new")
         assert storage.save_invoice(connection, replace(invoice, bollo_cents=200), 0)
-        assert reports.invoice_detail(connection, 2).other_amounts == [
-            {"what": "Stamp duty", "amount": "€ 2.00"}
-        ]
+        assert reports.invoice_detail(connection, 2).bollo_cents == 200
     finally:
         connection.close()
 

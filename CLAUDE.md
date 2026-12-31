@@ -55,7 +55,8 @@ Without an activated venv: `make check PYTHON=.venv/bin/python`.
 - `src/invoiceflow/importers/` — XML, `.p7m`, PDF readers
 - `src/invoiceflow/checks/` — arithmetic, VAT number, IBAN, date checks
 - `src/invoiceflow/money.py` — money helpers (integer cents / `Decimal`)
-- `src/invoiceflow/dashboard.py` — Streamlit entry point
+- `src/invoiceflow/reports.py` — the dashboard's data (plain values); `display.py` — the same as text;
+  `dashboard.py` — Streamlit entry point
 - `tools/` — development tools, not part of the program: `generator/` (fake invoices with labelled
   errors and duplicates), `anonymize.py` and `pdf_redact.py` (anonymized copies of real invoices).
   They may import `invoiceflow`, never the other way round

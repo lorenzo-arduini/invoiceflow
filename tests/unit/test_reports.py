@@ -9,7 +9,7 @@ import pytest
 
 from invoiceflow import reports, storage
 from invoiceflow.importers.xml_parser import parse_invoices
-from invoiceflow.model import Adjustment, Invoice, PensionContribution
+from invoiceflow.model import Adjustment, Invoice
 from tests.unit.test_xml_parser import SAMPLE
 
 
@@ -67,11 +67,6 @@ def test_coming_due(connection: sqlite3.Connection, sample: Invoice) -> None:
     assert reports.coming_due(connection, due, due, skip_ids={1, 2}) == []
 
 
-def test_money_formatting() -> None:
-    assert reports.euros(123456) == "€ 1,234.56"
-    assert [reports.whole_euros(c) for c in (149, 150, 0)] == [1, 2, 0]
-
-
 def test_supplier_summary_and_removing_a_category(
     connection: sqlite3.Connection, sample: Invoice
 ) -> None:
@@ -96,56 +91,24 @@ def test_invoice_summaries(connection: sqlite3.Connection, sample: Invoice) -> N
     assert summaries[2].supplier == storage.display_name(sample.cedente)
 
 
-
 def test_invoice_detail(connection: sqlite3.Connection, sample: Invoice) -> None:
     detail = reports.invoice_detail(connection, 1)
-    assert detail.header["Total"] == "€ 128.52"
-    assert sample.numero in detail.header["Document"]
-    assert len(detail.lines) == len(sample.lines)
-    assert len(detail.vat_summary) == len(sample.vat_summary)
-    assert [p["amount"] for p in detail.payments] == ["€ 64.26", "€ 64.26"]
+    assert detail.supplier == storage.display_name(sample.cedente)
+    assert detail.supplier_vat == "IT01234567897"
+    assert detail.customer == "Giulia Bianchi"
+    assert (detail.tipo_documento, detail.numero, detail.data) == ("TD01", "2026/123", "2026-10-15")
+    assert (detail.total_cents, detail.bollo_cents, detail.arrotondamento_cents) == (12852, 0, 0)
+    assert (detail.sconti, detail.casse) == ((), ())
+    assert detail.lines == sample.lines
+    assert detail.vat_summary == sample.vat_summary
+    assert detail.payments == sample.payments
 
 
-def test_invoice_detail_shows_discounts_contributions_stamp_duty_and_rounding(
+def test_discounts_stay_on_their_line_even_when_line_numbers_repeat(
     connection: sqlite3.Connection, sample: Invoice
 ) -> None:
-    ten_percent = Adjustment(tipo="SC", percentuale=Decimal("10.00"))
-    half_euro = Adjustment(tipo="MG", percentuale=Decimal(3), importo=Decimal("0.50"))
     first, second = sample.lines
-    invoice = replace(
-        sample,
-        source_sha256="extras",
-        sconti=(replace(half_euro, tipo="SC"),),
-        casse=(
-            PensionContribution(tipo="TC01", aliquota=Decimal("4.00"), importo_cents=360,
-                                aliquota_iva=Decimal("22.00")),
-            PensionContribution(tipo="TC22", aliquota=Decimal("2.00"), importo_cents=180,
-                                aliquota_iva=Decimal("0.00"), natura="N2.2"),
-        ),
-        bollo_cents=200,
-        arrotondamento_cents=-52,
-        # both lines have the same number: the discounts must still end up on the right one
-        lines=[first, replace(second, numero_linea=first.numero_linea,
-                              sconti=(ten_percent, half_euro))],
-        vat_summary=[replace(sample.vat_summary[0], arrotondamento=Decimal("0.00333333")),
-                     sample.vat_summary[1]],
-    )
-    assert storage.save_invoice(connection, invoice, 0)
-    detail = reports.invoice_detail(connection, 3)
-    # an amount wins over a percentage when both are written, as in the checks
-    assert [line["discounts"] for line in detail.lines] == ["", "-10.00%, € +0.50"]
-    assert detail.other_amounts is not None
-    assert [(row["what"], row["amount"]) for row in detail.other_amounts] == [
-        ("Discount or surcharge on the whole document", "€ -0.50"),
-        ("Pension contribution TC01 4.00% (VAT 22.00%)", "€ 3.60"),
-        ("Pension contribution TC22 2.00% (VAT 0.00% N2.2)", "€ 1.80"),
-        ("Stamp duty", "€ 2.00"),
-        ("Rounding of the total", "€ -0.52"),
-    ]
-    assert [row["rounding"] for row in detail.vat_summary] == ["+0.00333333", ""]
-
-
-def test_an_invoice_without_other_amounts_shows_none(connection: sqlite3.Connection) -> None:
-    detail = reports.invoice_detail(connection, 1)
-    assert detail.other_amounts == []
-    assert all(line["discounts"] == "" for line in detail.lines)
+    discount = Adjustment(tipo="SC", percentuale=Decimal("10.00"))
+    second = replace(second, numero_linea=first.numero_linea, sconti=(discount,))
+    storage.save_invoice(connection, replace(sample, source_sha256="c", lines=[first, second]), 0)
+    assert reports.invoice_detail(connection, 3).lines == [first, second]

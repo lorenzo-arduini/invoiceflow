@@ -138,7 +138,8 @@ python -m invoiceflow.checks.evaluate data/generated/seed12345
 | `src/invoiceflow/storage.py` | The SQLite archive |
 | `src/invoiceflow/checks/` | Correctness checks and the official schema |
 | `src/invoiceflow/duplicates.py` | Duplicate search, grouped by key instead of comparing every pair |
-| `src/invoiceflow/reports.py`, `dashboard.py` | Dashboard figures, and the Streamlit page |
+| `src/invoiceflow/reports.py` | The data the dashboard shows, read and computed from the archive |
+| `src/invoiceflow/display.py`, `dashboard.py` | That data written as text, and the Streamlit pages |
 | `tools/generator/` | Fake invoices with labelled errors and duplicates |
 | `tools/anonymize.py`, `pdf_redact.py` | Anonymizer for XML, `.p7m` and PDF |
 | `tests/unit/`, `tests/property/` | pytest tests, and hypothesis tests on thousands of random invoices |

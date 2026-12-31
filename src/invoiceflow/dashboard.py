@@ -20,7 +20,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from invoiceflow import reports, storage
+from invoiceflow import display, reports, storage
 from invoiceflow.checks.finding import Finding
 from invoiceflow.duplicates import ArchivedInvoice, find_duplicates, load_invoices
 from invoiceflow.importers.ingest import IngestReport, ingest_file
@@ -29,7 +29,7 @@ from invoiceflow.importers.ingest import IngestReport, ingest_file
 def bar_chart(totals: dict[str, int], label: str, biggest_first: bool) -> None:
     """One bar per key of totals (amounts in cents), in whole euros."""
     st.bar_chart(
-        {label: list(totals), "€": [reports.whole_euros(c) for c in totals.values()]},
+        {label: list(totals), "€": [display.whole_euros(c) for c in totals.values()]},
         x=label,
         y="€",
         sort="-€" if biggest_first else True,
@@ -90,7 +90,7 @@ def show(connection: sqlite3.Connection) -> None:
     ids = [row[0] for row in connection.execute("SELECT id FROM invoices")]
     summaries = reports.invoice_summaries(connection, set(ids))
     names = {
-        invoice_id: f"{s.supplier} · invoice {s.numero} · {s.data} · {reports.euros(s.total_cents)}"
+        invoice_id: f"{s.supplier} · invoice {s.numero} · {s.data} · {display.euros(s.total_cents)}"
         for invoice_id, s in sorted(summaries.items(), key=lambda item: item[1].data, reverse=True)
     }
 
@@ -169,7 +169,7 @@ def overview(connection: sqlite3.Connection, extra_copies: set[int], with_errors
     spends = reports.load_spend(connection, skip_ids=extra_copies)
     invoices, total = st.columns(2)
     invoices.metric("Invoices", len(spends))
-    total.metric("Total spend", reports.euros(sum(s.amount_cents for s in spends)))
+    total.metric("Total spend", display.euros(sum(s.amount_cents for s in spends)))
     counted_with_errors = len(with_errors - extra_copies)
     if counted_with_errors:
         st.caption(
@@ -195,11 +195,11 @@ def coming_due(connection: sqlite3.Connection, extra_copies: set[int]) -> None:
     if not isinstance(start, date):
         return
     due = reports.coming_due(connection, start, start + timedelta(days=days), extra_copies)
-    st.write(f"{len(due)} payments, {reports.euros(sum(p.amount_cents for p in due))}")
+    st.write(f"{len(due)} payments, {display.euros(sum(p.amount_cents for p in due))}")
     st.dataframe(
         [
             {"due": p.due, "supplier": p.supplier, "invoice": p.numero,
-             "amount": reports.euros(p.amount_cents), "IBAN": p.iban}
+             "amount": display.euros(p.amount_cents), "IBAN": p.iban}
             for p in due
         ],
         hide_index=True,
@@ -240,27 +240,28 @@ def invoice_details(
     outcome(invoice_id)
     detail = reports.invoice_detail(connection, invoice_id)
     left, right = st.columns(2)
-    items = list(detail.header.items())
+    items = list(display.header(detail).items())
     for column, part in ((left, items[:3]), (right, items[3:])):
         for label, value in part:
             column.markdown(f"**{label}:** {value}")
     st.subheader("Lines")
-    st.dataframe(detail.lines, hide_index=True)
-    if detail.other_amounts is None:
+    st.dataframe(display.line_rows(detail.lines), hide_index=True)
+    other_amounts = display.other_amount_rows(detail)
+    if detail.bollo_cents is None:  # not recorded
         st.caption(
             "This invoice was imported before discounts, pension contributions, stamp duty and"
             " rounding were stored, so they are not shown."
         )
-    elif detail.other_amounts:
+    elif other_amounts:
         st.subheader("Other amounts")
-        st.dataframe(detail.other_amounts, hide_index=True)
+        st.dataframe(other_amounts, hide_index=True)
     vat, payments = st.columns(2)
     with vat:
         st.subheader("VAT summary")
-        st.dataframe(detail.vat_summary, hide_index=True)
+        st.dataframe(display.vat_rows(detail.vat_summary), hide_index=True)
     with payments:
         st.subheader("Payments")
-        st.dataframe(detail.payments, hide_index=True)
+        st.dataframe(display.payment_rows(detail.payments), hide_index=True)
 
 
 def duplicates_page(duplicates: list[list[ArchivedInvoice]]) -> None:
@@ -283,7 +284,7 @@ def duplicates_page(duplicates: list[list[ArchivedInvoice]]) -> None:
                         "copy": "original (counted)" if n == 0 else "extra copy (not counted)",
                         "number as written": invoice.numero,
                         "total": "—" if invoice.total_cents is None
-                        else reports.euros(invoice.total_cents),
+                        else display.euros(invoice.total_cents),
                         "file": Path(invoice.source_path).name,
                     }
                     for n, invoice in enumerate(group)
@@ -306,7 +307,7 @@ def categories(connection: sqlite3.Connection, extra_copies: set[int]) -> None:
     st.dataframe(
         [
             {"supplier": s.name, "VAT number": s.partita_iva, "category": s.category or "—",
-             "invoices": s.invoices, "spend": reports.euros(s.spend_cents)}
+             "invoices": s.invoices, "spend": display.euros(s.spend_cents)}
             for s in sorted(suppliers, key=lambda s: s.spend_cents, reverse=True)
         ],
         hide_index=True,

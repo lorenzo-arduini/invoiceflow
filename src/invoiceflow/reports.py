@@ -1,7 +1,7 @@
-"""The numbers shown by the dashboard, computed from the SQLite archive.
+"""The data shown by the dashboard, read and computed from the SQLite archive.
 
-Kept apart from dashboard.py so that they can be tested without Streamlit.
-All amounts are integer cents.
+Only plain values, with amounts in integer cents: display.py turns them into text. Kept apart
+from dashboard.py so that they can be tested without Streamlit.
 """
 
 import sqlite3
@@ -11,8 +11,7 @@ from datetime import date
 from decimal import Decimal
 
 from invoiceflow import storage
-from invoiceflow.checks.arithmetic import DISCOUNT
-from invoiceflow.money import from_cents
+from invoiceflow.model import Adjustment, Line, Payment, PensionContribution, VatSummary
 
 UNCATEGORISED = "(no category)"
 CREDIT_NOTE = "TD04"  # nota di credito: money coming back, so it lowers the spend
@@ -139,20 +138,28 @@ def coming_due(
 
 @dataclass(frozen=True)
 class InvoiceDetail:
-    """One archived invoice as the dashboard shows it: a header and four small tables,
-    with amounts already written in euros."""
+    """Everything the archive knows about one invoice."""
 
-    header: dict[str, str]
-    lines: list[dict[str, str]]
-    # Discounts on the whole document, pension contributions, stamp duty and rounding.
-    # None = not known: the invoice was archived before these were stored.
-    other_amounts: list[dict[str, str]] | None
-    vat_summary: list[dict[str, str]]
-    payments: list[dict[str, str]]
+    supplier: str
+    supplier_vat: str  # with the country, e.g. "IT01234567897"
+    customer: str
+    tipo_documento: str
+    numero: str
+    data: str  # ISO date
+    total_cents: int
+    source_path: str
+    # None = not recorded: the invoice was archived before these two, the discounts and the
+    # pension contributions were stored.
+    bollo_cents: int | None
+    arrotondamento_cents: int | None
+    lines: list[Line]
+    sconti: tuple[Adjustment, ...]  # on the whole document
+    casse: tuple[PensionContribution, ...]
+    vat_summary: list[VatSummary]
+    payments: list[Payment]
 
 
 def invoice_detail(connection: sqlite3.Connection, invoice_id: int) -> InvoiceDetail:
-    """Header, lines, other amounts, VAT summary and payments of one invoice."""
     supplier, vat, customer, tipo, numero, data, total, source, stamp_duty, rounding = (
         connection.execute(
             "SELECT c.nome, c.id_paese || c.partita_iva, i.cessionario_nome, i.tipo_documento,"
@@ -162,100 +169,122 @@ def invoice_detail(connection: sqlite3.Connection, invoice_id: int) -> InvoiceDe
             (invoice_id,),
         ).fetchone()
     )
-    header = {
-        "Supplier": f"{supplier} ({vat})",
-        "Customer": customer,
-        "Document": f"{tipo} n. {numero} of {data}",
-        "Total": euros(total),
-        "File": source,
-    }
     adjustments = _adjustments(connection, invoice_id)
-    lines = [
-        {"#": str(n), "description": text, "quantity": quantity or "", "unit price": price,
-         "discounts": ", ".join(adjustments.get(position, [])),
-         "total": line_total, "VAT %": rate, "natura": natura}
-        for position, n, text, quantity, price, line_total, rate, natura in connection.execute(
-            "SELECT ROW_NUMBER() OVER (ORDER BY rowid) - 1, numero_linea, descrizione, quantita,"
-            " prezzo_unitario, prezzo_totale, aliquota_iva, natura"
-            " FROM lines WHERE invoice_id = ? ORDER BY numero_linea, rowid",
-            (invoice_id,),
-        )
-    ]
-    other_amounts = None
-    if stamp_duty is not None:
-        other_amounts = [
-            {"what": "Discount or surcharge on the whole document", "amount": text}
-            for text in adjustments.get(None, [])
-        ]
-        other_amounts += _pension_contributions(connection, invoice_id)
-        if stamp_duty:
-            other_amounts.append({"what": "Stamp duty", "amount": euros(stamp_duty)})
-        if rounding:
-            other_amounts.append({"what": "Rounding of the total", "amount": euros(rounding)})
-    vat_summary = [
-        {"VAT %": rate, "natura": natura,
-         "rounding": _signed(Decimal(rounded)) if Decimal(rounded or 0) else "",
-         "taxable": euros(taxable), "VAT": euros(tax)}
-        for rate, natura, rounded, taxable, tax in connection.execute(
-            "SELECT aliquota_iva, natura, arrotondamento, imponibile_cents, imposta_cents"
-            " FROM vat_summary WHERE invoice_id = ?",
-            (invoice_id,),
-        )
-    ]
-    payments = [
-        {"method": method, "due": due or "", "amount": "" if amount is None else euros(amount),
-         "IBAN": iban}
-        for method, due, amount, iban in connection.execute(
-            "SELECT modalita, data_scadenza, importo_cents, iban"
-            " FROM payments WHERE invoice_id = ?",
-            (invoice_id,),
-        )
-    ]
-    return InvoiceDetail(header, lines, other_amounts, vat_summary, payments)
+    return InvoiceDetail(
+        supplier=supplier,
+        supplier_vat=vat,
+        customer=customer,
+        tipo_documento=tipo,
+        numero=numero,
+        data=data,
+        total_cents=total,
+        source_path=source,
+        bollo_cents=stamp_duty,
+        arrotondamento_cents=rounding,
+        lines=_lines(connection, invoice_id, adjustments),
+        sconti=adjustments.get(None, ()),
+        casse=_pension_contributions(connection, invoice_id),
+        vat_summary=_vat_summary(connection, invoice_id),
+        payments=_payments(connection, invoice_id),
+    )
 
 
-def _adjustments(connection: sqlite3.Connection, invoice_id: int) -> dict[int | None, list[str]]:
-    """Line position -> its discounts and surcharges, in the order they apply, e.g. "-10.00%"
-    or "€ +0.50". The position None holds those on the whole document."""
-    found: dict[int | None, list[str]] = {}
+def _adjustments(
+    connection: sqlite3.Connection, invoice_id: int
+) -> dict[int | None, tuple[Adjustment, ...]]:
+    """Line position -> its discounts and surcharges, in the order they apply. The position
+    None holds those on the whole document."""
+    found: dict[int | None, tuple[Adjustment, ...]] = {}
     for position, tipo, percentage, amount in connection.execute(
         "SELECT line_position, tipo, percentuale, importo FROM adjustments"
         " WHERE invoice_id = ? ORDER BY rowid",
         (invoice_id,),
     ):
-        sign = -1 if tipo == DISCOUNT else 1
-        if amount is not None:  # as in the checks, an amount wins over a percentage
-            text = f"€ {_signed(sign * Decimal(amount))}"
-        else:
-            text = f"{_signed(sign * Decimal(percentage or 0))}%"
-        found.setdefault(position, []).append(text)
+        adjustment = Adjustment(
+            tipo=tipo,
+            percentuale=None if percentage is None else Decimal(percentage),
+            importo=None if amount is None else Decimal(amount),
+        )
+        found[position] = (*found.get(position, ()), adjustment)
     return found
+
+
+def _lines(
+    connection: sqlite3.Connection,
+    invoice_id: int,
+    adjustments: dict[int | None, tuple[Adjustment, ...]],
+) -> list[Line]:
+    rows = connection.execute(
+        "SELECT numero_linea, descrizione, quantita, unita_misura, prezzo_unitario,"
+        " prezzo_totale, aliquota_iva, natura FROM lines WHERE invoice_id = ? ORDER BY rowid",
+        (invoice_id,),
+    )
+    lines = [
+        Line(
+            numero_linea=number,
+            descrizione=description,
+            quantita=None if quantity is None else Decimal(quantity),
+            unita_misura=unit,
+            prezzo_unitario=Decimal(price),
+            prezzo_totale=Decimal(total),
+            aliquota_iva=Decimal(rate),
+            natura=natura,
+            sconti=adjustments.get(position, ()),
+        )
+        for position, (number, description, quantity, unit, price, total, rate, natura)
+        in enumerate(rows)
+    ]
+    return sorted(lines, key=lambda line: line.numero_linea)
 
 
 def _pension_contributions(
     connection: sqlite3.Connection, invoice_id: int
-) -> list[dict[str, str]]:
-    return [
-        {"what": f"Pension contribution {tipo} {rate}% (VAT {f'{vat_rate}% {natura}'.strip()})",
-         "amount": euros(amount)}
+) -> tuple[PensionContribution, ...]:
+    return tuple(
+        PensionContribution(
+            tipo=tipo,
+            aliquota=Decimal(rate),
+            importo_cents=amount,
+            aliquota_iva=Decimal(vat_rate),
+            natura=natura,
+        )
         for tipo, rate, amount, vat_rate, natura in connection.execute(
             "SELECT tipo, aliquota, importo_cents, aliquota_iva, natura"
             " FROM pension_contributions WHERE invoice_id = ? ORDER BY rowid",
             (invoice_id,),
         )
+    )
+
+
+def _vat_summary(connection: sqlite3.Connection, invoice_id: int) -> list[VatSummary]:
+    return [
+        VatSummary(
+            aliquota_iva=Decimal(rate),
+            imponibile_cents=taxable,
+            imposta_cents=vat,
+            esigibilita_iva=when_due,
+            natura=natura,
+            arrotondamento=Decimal(rounding or 0),
+        )
+        for rate, taxable, vat, when_due, natura, rounding in connection.execute(
+            "SELECT aliquota_iva, imponibile_cents, imposta_cents, esigibilita_iva, natura,"
+            " arrotondamento FROM vat_summary WHERE invoice_id = ? ORDER BY rowid",
+            (invoice_id,),
+        )
     ]
 
 
-def _signed(number: Decimal) -> str:
-    """With its sign and all its decimals, e.g. "+0.00333333"."""
-    return f"{number:+,f}"
-
-
-def euros(cents: int) -> str:
-    """For display: 123456 -> "€ 1,234.56"."""
-    return f"€ {from_cents(cents):,.2f}"
-
-
-def whole_euros(cents: int) -> int:
-    """For charts, which need plain numbers: cents rounded to whole euros, without float."""
-    return (cents + 50) // 100
+def _payments(connection: sqlite3.Connection, invoice_id: int) -> list[Payment]:
+    return [
+        Payment(
+            modalita=method,
+            data_scadenza=None if due is None else date.fromisoformat(due),
+            importo_cents=amount,
+            iban=iban,
+        )
+        for method, due, amount, iban in connection.execute(
+            "SELECT modalita, data_scadenza, importo_cents, iban"
+            " FROM payments WHERE invoice_id = ? ORDER BY rowid",
+            (invoice_id,),
+        )
+    ]
