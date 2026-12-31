@@ -1,25 +1,28 @@
 """Property tests on random invoices with discounts, pension contributions, stamp duty and
-rounding: correct ones pass, wrong ones are still caught, and XML keeps every field."""
+rounding: correct ones pass, wrong ones are still caught, and XML and the archive keep every
+field."""
 
 from dataclasses import replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 from random import Random
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from invoiceflow import reports, storage
 from invoiceflow.checks import check_invoice
 from invoiceflow.checks.schema import schema_findings
-from invoiceflow.generator import (
+from invoiceflow.importers.xml_parser import parse_invoices
+from invoiceflow.model import Adjustment, Invoice, PensionContribution
+from tools.generator import (
     corrupt,
     invoice_to_xml,
     make_client,
     make_invoice,
     make_supplier,
 )
-from invoiceflow.importers.xml_parser import parse_invoices
-from invoiceflow.model import Adjustment, Invoice, PensionContribution
 
 CENT = Decimal("0.01")
 
@@ -120,3 +123,32 @@ def test_xml_is_valid_and_read_back_unchanged(invoice: Invoice) -> None:
     xml = invoice_to_xml(invoice, "00001")
     assert schema_findings(xml) == []
     assert parse_invoices(xml) == [invoice]
+
+
+@st.composite
+def adjustments(draw: st.DrawFn) -> Adjustment:
+    """Any discount or surcharge, even one that would not add up: here only storage matters."""
+    amounts = st.none() | st.decimals(min_value=0, max_value=10**6, places=8)
+    return Adjustment(tipo=draw(st.sampled_from(("SC", "MG"))), percentuale=draw(amounts),
+                      importo=draw(amounts))
+
+
+@settings(max_examples=300, deadline=None)
+@given(invoices(), st.lists(adjustments(), max_size=3), st.lists(adjustments(), max_size=3))
+def test_the_archive_gives_back_what_it_was_given(
+    base: Invoice, on_document: list[Adjustment], on_last_line: list[Adjustment]
+) -> None:
+    lines = [*base.lines[:-1], replace(base.lines[-1], sconti=tuple(on_last_line))]
+    invoice = replace(base, sconti=tuple(on_document), lines=lines)
+    connection = storage.connect(Path(":memory:"))
+    try:
+        assert storage.save_invoice(connection, invoice, 0)
+        detail = reports.invoice_detail(connection, 1)
+    finally:
+        connection.close()
+    assert detail.lines == invoice.lines
+    assert (detail.sconti, detail.casse) == (invoice.sconti, invoice.casse)
+    assert detail.bollo_cents == invoice.bollo_cents
+    assert detail.arrotondamento_cents == invoice.arrotondamento_cents
+    assert detail.vat_summary == invoice.vat_summary
+    assert detail.payments == invoice.payments

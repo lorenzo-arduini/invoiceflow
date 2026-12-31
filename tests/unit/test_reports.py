@@ -2,13 +2,14 @@ import sqlite3
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from invoiceflow import reports, storage
 from invoiceflow.importers.xml_parser import parse_invoices
-from invoiceflow.model import Invoice
+from invoiceflow.model import Adjustment, Invoice
 from tests.unit.test_xml_parser import SAMPLE
 
 
@@ -66,11 +67,6 @@ def test_coming_due(connection: sqlite3.Connection, sample: Invoice) -> None:
     assert reports.coming_due(connection, due, due, skip_ids={1, 2}) == []
 
 
-def test_money_formatting() -> None:
-    assert reports.euros(123456) == "€ 1,234.56"
-    assert [reports.whole_euros(c) for c in (149, 150, 0)] == [1, 2, 0]
-
-
 def test_supplier_summary_and_removing_a_category(
     connection: sqlite3.Connection, sample: Invoice
 ) -> None:
@@ -95,11 +91,24 @@ def test_invoice_summaries(connection: sqlite3.Connection, sample: Invoice) -> N
     assert summaries[2].supplier == storage.display_name(sample.cedente)
 
 
-
 def test_invoice_detail(connection: sqlite3.Connection, sample: Invoice) -> None:
     detail = reports.invoice_detail(connection, 1)
-    assert detail.header["Total"] == "€ 128.52"
-    assert sample.numero in detail.header["Document"]
-    assert len(detail.lines) == len(sample.lines)
-    assert len(detail.vat_summary) == len(sample.vat_summary)
-    assert [p["amount"] for p in detail.payments] == ["€ 64.26", "€ 64.26"]
+    assert detail.supplier == storage.display_name(sample.cedente)
+    assert detail.supplier_vat == "IT01234567897"
+    assert detail.customer == "Giulia Bianchi"
+    assert (detail.tipo_documento, detail.numero, detail.data) == ("TD01", "2026/123", "2026-10-15")
+    assert (detail.total_cents, detail.bollo_cents, detail.arrotondamento_cents) == (12852, 0, 0)
+    assert (detail.sconti, detail.casse) == ((), ())
+    assert detail.lines == sample.lines
+    assert detail.vat_summary == sample.vat_summary
+    assert detail.payments == sample.payments
+
+
+def test_discounts_stay_on_their_line_even_when_line_numbers_repeat(
+    connection: sqlite3.Connection, sample: Invoice
+) -> None:
+    first, second = sample.lines
+    discount = Adjustment(tipo="SC", percentuale=Decimal("10.00"))
+    second = replace(second, numero_linea=first.numero_linea, sconti=(discount,))
+    storage.save_invoice(connection, replace(sample, source_sha256="c", lines=[first, second]), 0)
+    assert reports.invoice_detail(connection, 3).lines == [first, second]
