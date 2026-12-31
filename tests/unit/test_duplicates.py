@@ -13,8 +13,8 @@ from invoiceflow.duplicates import (
     main,
     normalize_number,
 )
-from invoiceflow.generator import DatasetConfig, generate_dataset, write_dataset
 from invoiceflow.importers.ingest import ingest_folder
+from tools.generator import DatasetConfig, generate_dataset, write_dataset
 
 
 @pytest.mark.parametrize(

@@ -7,9 +7,9 @@ import pytest
 
 from invoiceflow.checks import check_invoice, iban_is_valid, partita_iva_is_valid
 from invoiceflow.checks.evaluate import evaluate, main
-from invoiceflow.generator import DatasetConfig, generate_dataset, write_dataset
 from invoiceflow.importers.xml_parser import parse_invoices
 from invoiceflow.model import Adjustment, Invoice, PensionContribution
+from tools.generator import DatasetConfig, generate_dataset, write_dataset
 
 SAMPLE = Path(__file__).parent.parent / "fixtures" / "IT01234567897_00001.xml"
 
