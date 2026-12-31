@@ -16,7 +16,7 @@ Finish ordinary FatturaPA, the main format for invoices between Italian business
 ### STEP 3
 
 Fix the two known bugs.
-- Spending totals add up amounts in different currencies (`reports.py` ignores `divisa`).
+- Spending totals add up amounts in different currencies (`reports.py` ignores `currency`).
 - "Coming due" lists the payments of credit notes (TD04) as money owed.
 
 ### STEP 4
