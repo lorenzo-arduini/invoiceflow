@@ -130,7 +130,7 @@ def _random_address(rng: Random) -> dict[str, str]:
     }
 
 
-def company_party(rng: Random, name: str) -> Party:
+def _company_party(rng: Random, name: str) -> Party:
     """An Italian company with a fresh, valid partita IVA (used also as codice fiscale)."""
     vat = random_partita_iva(rng)
     return Party(denominazione=name, id_paese="IT", partita_iva=vat, codice_fiscale=vat,
@@ -149,10 +149,9 @@ def _supplier_name(rng: Random, category: str) -> str:
     return f"{base} {rng.choice(_LEGAL_FORMS)}"
 
 
-def make_supplier(rng: Random, category: str | None = None,
-                  taken_names: set[str] | None = None) -> SupplierProfile:
+def make_supplier(rng: Random, taken_names: set[str] | None = None) -> SupplierProfile:
     """A new supplier with its own catalog. Names in `taken_names` are avoided."""
-    cat = category if category is not None else rng.choice(CATEGORIES)
+    cat = rng.choice(CATEGORIES)
     taken = taken_names if taken_names is not None else set()
     name = _supplier_name(rng, cat)
     while name in taken:
@@ -171,7 +170,7 @@ def make_supplier(rng: Random, category: str | None = None,
         for t in chosen
     )
     return SupplierProfile(
-        party=company_party(rng, name),
+        party=_company_party(rng, name),
         iban=random_italian_iban(rng),
         category=cat,
         products=products,
@@ -182,7 +181,7 @@ def make_supplier(rng: Random, category: str | None = None,
 
 def make_client(rng: Random) -> Party:
     """The freelancer / small business that receives all the invoices."""
-    return company_party(rng, f"Studio {rng.choice(_SURNAMES)}")
+    return _company_party(rng, f"Studio {rng.choice(_SURNAMES)}")
 
 
 def format_number(number_format: str, n: int, year: int) -> str:

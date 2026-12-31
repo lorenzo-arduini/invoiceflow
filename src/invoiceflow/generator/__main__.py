@@ -29,7 +29,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=defaults.seed)
     parser.add_argument("--error-rate", type=_rate, default=defaults.error_rate)
     parser.add_argument("--duplicate-rate", type=_rate, default=defaults.duplicate_rate)
-    parser.add_argument("--fraud-rate", type=_rate, default=defaults.fraud_rate)
     args = parser.parse_args(argv)
 
     out: Path = args.out
@@ -39,14 +38,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = DatasetConfig(
         n_invoices=args.n, n_suppliers=args.suppliers, seed=args.seed,
         error_rate=args.error_rate, duplicate_rate=args.duplicate_rate,
-        fraud_rate=args.fraud_rate,
     )
     dataset = generate_dataset(config)
     write_dataset(dataset, out)
 
     counts = Counter(item.label for item in dataset.invoices)
-    summary = ", ".join(f"{label}={counts[label]}" for label in ("ok", "error", "duplicate",
-                                                                 "fraud"))
+    summary = ", ".join(f"{label}={counts[label]}" for label in ("ok", "error", "duplicate"))
     print(f"Wrote {len(dataset.invoices)} invoices to {out} ({summary})")
     return 0
 

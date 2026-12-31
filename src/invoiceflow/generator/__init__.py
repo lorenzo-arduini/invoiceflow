@@ -1,4 +1,4 @@
-"""Fake-invoice generator: correct invoices plus labelled errors, duplicates and frauds.
+"""Fake-invoice generator: correct invoices plus labelled errors and duplicates.
 
     from invoiceflow.generator import DatasetConfig, generate_dataset
 
@@ -15,12 +15,11 @@ from invoiceflow.generator.dataset import (
     generate_dataset,
 )
 from invoiceflow.generator.output import write_dataset
-from invoiceflow.generator.scenarios import ERROR_KINDS, FRAUD_KINDS, corrupt
+from invoiceflow.generator.scenarios import ERROR_KINDS, corrupt
 from invoiceflow.generator.xml_writer import invoice_to_xml
 
 __all__ = [
     "ERROR_KINDS",
-    "FRAUD_KINDS",
     "Dataset",
     "DatasetConfig",
     "GeneratedInvoice",

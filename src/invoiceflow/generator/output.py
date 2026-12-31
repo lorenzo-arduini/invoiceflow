@@ -28,8 +28,8 @@ def write_dataset(dataset: Dataset, out_dir: Path) -> None:
 
     The XMLs are kept apart from the CSVs so that the importer can read `invoices/` without
     ever seeing the ground truth. `labels.csv` is the ground truth used to measure the checks;
-    `suppliers.csv` lists the legitimate suppliers (a stand-in registry for VIES and for the
-    usual IBAN of each supplier). Paths in `labels.csv` are relative to `out_dir`.
+    `suppliers.csv` lists the suppliers with their spending category, which the importer can
+    load. Paths in `labels.csv` are relative to `out_dir`.
     """
     (out_dir / INVOICES_DIR).mkdir(parents=True, exist_ok=True)
     with open(out_dir / LABELS_FILE, "w", encoding="utf-8", newline="") as labels:

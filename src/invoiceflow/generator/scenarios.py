@@ -1,19 +1,15 @@
-"""Ways to make a correct invoice wrong (errors), suspicious (frauds) or a re-upload (duplicates).
+"""Ways to make a correct invoice wrong (errors) or a re-upload (duplicates).
 
 Errors change exactly ONE field, so the invoice breaks exactly one check. Amount changes are at
 least 2 cents, beyond the 1-cent rounding tolerance the FatturaPA rules allow.
-Frauds keep the invoice arithmetically correct: only the anti-fraud rules can catch them.
 """
 
 import re
 from dataclasses import replace
 from datetime import timedelta
-from decimal import Decimal
 from random import Random
 
-from invoiceflow.generator.core import SupplierProfile, assemble_invoice, company_party, make_line
-from invoiceflow.generator.ids import random_italian_iban
-from invoiceflow.model import Invoice, Line
+from invoiceflow.model import Invoice
 from invoiceflow.money import from_cents, to_cents
 
 ERROR_KINDS: tuple[str, ...] = (
@@ -25,13 +21,6 @@ ERROR_KINDS: tuple[str, ...] = (
     "supplier_vat_number",    # one digit of the cedente's partita IVA changed
     "iban",                   # one digit of the IBAN changed
     "due_date_before_issue",  # DataScadenzaPagamento before Data
-)
-
-FRAUD_KINDS: tuple[str, ...] = (
-    "iban_change",     # known supplier, new (valid) IBAN
-    "clone_supplier",  # near-identical name to a known supplier, different VAT number and IBAN
-    "unknown_vat",     # well-formed VAT number that is not registered (VIES would reject it)
-    "outlier_amount",  # known supplier, amount far above its usual range
 )
 
 
@@ -106,58 +95,6 @@ def corrupt(invoice: Invoice, rng: Random, kind: str | None = None) -> tuple[Inv
         detail = f"scadenza {due.isoformat()} before data {invoice.data.isoformat()}"
         return replace(invoice, payments=payments), kind, detail
     raise ValueError(f"unknown error kind {kind!r}")
-
-
-def with_new_iban(invoice: Invoice, rng: Random) -> tuple[Invoice, str]:
-    """Same invoice, paid to a different (valid) IBAN."""
-    payment = invoice.payments[0]
-    new_iban = random_italian_iban(rng)
-    while new_iban == payment.iban:
-        new_iban = random_italian_iban(rng)
-    payments = [replace(payment, iban=new_iban), *invoice.payments[1:]]
-    return replace(invoice, payments=payments), f"IBAN {payment.iban} -> {new_iban}"
-
-
-def inflate_amount(invoice: Invoice, supplier: SupplierProfile, rng: Random) -> tuple[Invoice, str]:
-    """Same supplier and products, quantities multiplied by 10-30x. Still arithmetically correct."""
-    factor = rng.randint(10, 30)
-    products = {p.description: p for p in supplier.products}
-    lines: list[Line] = []
-    for line in invoice.lines:
-        quantity = (line.quantita or Decimal(1)) * factor
-        lines.append(make_line(line.numero_linea, products[line.descrizione], quantity))
-    payment = invoice.payments[0]
-    assert payment.data_scadenza is not None
-    inflated = assemble_invoice(
-        cedente=invoice.cedente, cessionario=invoice.cessionario, data=invoice.data,
-        numero=invoice.numero, lines=lines, iban=payment.iban, due_date=payment.data_scadenza,
-    )
-    return inflated, f"quantities x{factor}"
-
-
-_LOOKALIKES = (("l", "I"), ("I", "l"), ("o", "0"), ("O", "0"), ("i", "1"), ("m", "rn"),
-               ("S.r.l.", "Srl"), ("S.p.A.", "SpA"), ("S.n.c.", "Snc"), ("S.a.s.", "Sas"),
-               (" & C.", " e C."))
-
-
-def near_identical_name(name: str, rng: Random) -> str:
-    """A name a human would confuse with `name`: look-alike letters, a doubled or swapped letter."""
-    variants: set[str] = {name.replace(a, b, 1) for a, b in _LOOKALIKES if a in name}
-    letters = [i for i, c in enumerate(name) if c.isalpha()]
-    i = rng.choice(letters)
-    variants.add(name[:i] + name[i] + name[i:])  # doubled letter
-    for j in letters:
-        if j + 1 < len(name) and name[j + 1].isalpha() and name[j] != name[j + 1]:
-            variants.add(name[:j] + name[j + 1] + name[j] + name[j + 2:])  # swapped letters
-            break
-    variants.discard(name)
-    return rng.choice(sorted(variants))
-
-
-def make_clone(supplier: SupplierProfile, rng: Random) -> SupplierProfile:
-    """A fake supplier impersonating `supplier`: look-alike name, own VAT number and IBAN."""
-    party = company_party(rng, near_identical_name(supplier.name, rng))
-    return replace(supplier, party=party, iban=random_italian_iban(rng))
 
 
 def reformat_number(numero: str, rng: Random) -> str:

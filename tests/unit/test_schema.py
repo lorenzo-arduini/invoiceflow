@@ -15,7 +15,7 @@ def test_the_sample_invoice_is_valid() -> None:
 
 
 def test_every_generated_invoice_is_valid() -> None:
-    # errors and frauds planted by the generator keep the format valid: only the values change
+    # errors planted by the generator keep the format valid: only the values change
     dataset = generate_dataset(DatasetConfig(n_invoices=200, seed=8))
     for generated in dataset.invoices:
         assert schema_findings(invoice_to_xml(generated.invoice, "00001")) == [], generated.file_id

@@ -12,7 +12,7 @@ The idea is an allow-list. Each value in the invoice is either
 - REMOVED, which is what happens to anything else, including fields we did not think of.
 
 Replacements are consistent: with the same secret key, one real supplier always gets the same
-fake VAT number, name and IBAN, so the duplicate and anti-fraud rules still work on the copies.
+fake VAT number, name and IBAN, so the duplicate search still works on the copies.
 Fake identifiers have valid check digits, and an original with a wrong check digit gets a
 fake with a wrong one, so the checks give the same answer. The key stays in data/ (git-ignored):
 without it, the fake values cannot be traced back to the real ones.
@@ -22,8 +22,7 @@ stay valid for the official schema, and no original name, VAT number, tax code, 
 may appear in it. A file that fails is reported and no copy is written.
 
 Dates, amounts and invoice numbers remain, so a copy can still be recognised by someone who
-knows that invoice: use only invoices you have permission to use. Fake names are unrelated to
-the real ones, so the clone-supplier rule cannot be measured on anonymized copies.
+knows that invoice: use only invoices you have permission to use.
 """
 
 import argparse

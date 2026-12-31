@@ -4,8 +4,7 @@ Roadmap to develop invoiceflow in a organized way.
 
 ### STEP 1 (done, Dec 2026)
 
-Remove the antifraud rules.  Do not remove the python files but exclude them from the pipeline.
-This would mean that also the dashboard will need to be modified.
+Remove the antifraud rules: first from the dashboard, then the code too. Git history keeps it.
 
 ### STEP 2
 
