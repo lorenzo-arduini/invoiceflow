@@ -10,7 +10,7 @@ Rules:
    (A=10 ... Z=35) must give a number whose remainder divided by 97 is 1 (ISO 13616).
 
 These rules catch typing mistakes: any single wrong digit is always caught. They cannot tell
-whether a valid number belongs to the right company: that is a job for the anti-fraud rules.
+whether a valid number belongs to the right company: no check digit can tell that.
 """
 
 import re

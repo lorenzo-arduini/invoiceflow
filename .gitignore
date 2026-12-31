@@ -235,3 +235,6 @@ venv/
 .idea/
 .vscode/
 .DS_Store
+
+# Local notes and code maps, not shared
+docs/

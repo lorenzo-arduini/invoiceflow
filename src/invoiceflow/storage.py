@@ -1,8 +1,9 @@
 """SQLite archive of imported invoices.
 
 Columns are named like the fields of invoiceflow.model (and so like the FatturaPA elements).
-Amounts are stored as integer cents; quantities, unit prices, line totals (up to 8 decimals)
-and VAT rates as text, so that a Decimal goes in and comes out exactly.
+Amounts are stored as integer cents; quantities, unit prices, line totals, discounts, the
+rounding of a VAT summary (up to 8 decimals) and rates as text, so that a Decimal goes in and
+comes out exactly.
 
 The problems found by the checks when the invoice was imported are stored with it, in the
 findings table, so the dashboard can list them without checking every invoice again.
@@ -19,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from invoiceflow.checks.finding import Finding
-from invoiceflow.model import Invoice, Party
+from invoiceflow.model import Adjustment, Invoice, Party
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cedenti (
@@ -44,6 +45,8 @@ CREATE TABLE IF NOT EXISTS invoices (
     source_path TEXT NOT NULL,
     source_sha256 TEXT NOT NULL,
     position_in_file INTEGER NOT NULL,
+    bollo_cents INTEGER,
+    arrotondamento_cents INTEGER,
     UNIQUE (source_sha256, position_in_file)
 );
 CREATE TABLE IF NOT EXISTS lines (
@@ -63,6 +66,22 @@ CREATE TABLE IF NOT EXISTS vat_summary (
     imponibile_cents INTEGER NOT NULL,
     imposta_cents INTEGER NOT NULL,
     esigibilita_iva TEXT NOT NULL,
+    natura TEXT NOT NULL,
+    arrotondamento TEXT
+);
+CREATE TABLE IF NOT EXISTS adjustments (
+    invoice_id INTEGER NOT NULL REFERENCES invoices (id),
+    line_position INTEGER, -- 0 = first line of the invoice; NULL = on the whole document
+    tipo TEXT NOT NULL,
+    percentuale TEXT,
+    importo TEXT
+);
+CREATE TABLE IF NOT EXISTS pension_contributions (
+    invoice_id INTEGER NOT NULL REFERENCES invoices (id),
+    tipo TEXT NOT NULL,
+    aliquota TEXT NOT NULL,
+    importo_cents INTEGER NOT NULL,
+    aliquota_iva TEXT NOT NULL,
     natura TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS payments (
@@ -84,7 +103,16 @@ CREATE TABLE IF NOT EXISTS findings (
 );
 CREATE INDEX IF NOT EXISTS findings_by_invoice ON findings (invoice_id);
 CREATE INDEX IF NOT EXISTS invoices_by_cedente ON invoices (cedente_id, importo_totale_cents);
+CREATE INDEX IF NOT EXISTS adjustments_by_invoice ON adjustments (invoice_id);
+CREATE INDEX IF NOT EXISTS pension_contributions_by_invoice ON pension_contributions (invoice_id);
 """
+
+# Columns that archives made before 2027 do not have: (table, column, type).
+ADDED_COLUMNS = (
+    ("invoices", "bollo_cents", "INTEGER"),
+    ("invoices", "arrotondamento_cents", "INTEGER"),
+    ("vat_summary", "arrotondamento", "TEXT"),
+)
 
 
 # SQL for the total of invoice "i". ImportoTotaleDocumento is optional: when it is missing,
@@ -102,7 +130,17 @@ def connect(path: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(path)
     connection.execute("PRAGMA foreign_keys = ON")
     connection.executescript(SCHEMA)
+    _add_missing_columns(connection)
     return connection
+
+
+def _add_missing_columns(connection: sqlite3.Connection) -> None:
+    """Let an older archive work with this version. The invoices already in it get NULL in the
+    new columns: nobody recorded those amounts, which is not the same as their being zero."""
+    for table, column, kind in ADDED_COLUMNS:
+        existing = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+        if column not in existing:
+            connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
 
 def display_name(party: Party) -> str:
@@ -116,9 +154,9 @@ def save_invoice(
     position_in_file: int,
     findings: Sequence[Finding] = (),
 ) -> bool:
-    """Store one invoice with its lines, VAT summaries, payments and the problems the checks
-    found in it, all or nothing. Returns False if it was already there (same source file,
-    same position in it)."""
+    """Store one invoice with its lines, discounts, pension contributions, VAT summaries,
+    payments and the problems the checks found in it, all or nothing. Returns False if it was
+    already there (same source file, same position in it)."""
     with connection:  # one transaction: commit at the end, rollback on any error
         already = connection.execute(
             "SELECT 1 FROM invoices WHERE source_sha256 = ? AND position_in_file = ?",
@@ -131,8 +169,9 @@ def save_invoice(
         cursor = connection.execute(
             "INSERT INTO invoices (cedente_id, tipo_documento, numero, data, divisa,"
             " importo_totale_cents, cessionario_nome, cessionario_partita_iva,"
-            " cessionario_codice_fiscale, source_path, source_sha256, position_in_file)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " cessionario_codice_fiscale, source_path, source_sha256, position_in_file,"
+            " bollo_cents, arrotondamento_cents)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 cedente_id,
                 invoice.tipo_documento,
@@ -146,6 +185,8 @@ def save_invoice(
                 invoice.source_path,
                 invoice.source_sha256,
                 position_in_file,
+                invoice.bollo_cents,
+                invoice.arrotondamento_cents,
             ),
         )
         invoice_id = cursor.lastrowid
@@ -166,8 +207,38 @@ def save_invoice(
                 for line in invoice.lines
             ],
         )
+        adjustments: list[tuple[int | None, Adjustment]] = [(None, a) for a in invoice.sconti]
+        for position, line in enumerate(invoice.lines):
+            adjustments += [(position, a) for a in line.sconti]
         connection.executemany(
-            "INSERT INTO vat_summary VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO adjustments VALUES (?, ?, ?, ?, ?)",
+            [
+                (
+                    invoice_id,
+                    line_position,
+                    a.tipo,
+                    None if a.percentuale is None else str(a.percentuale),
+                    None if a.importo is None else str(a.importo),
+                )
+                for line_position, a in adjustments
+            ],
+        )
+        connection.executemany(
+            "INSERT INTO pension_contributions VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    invoice_id,
+                    c.tipo,
+                    str(c.aliquota),
+                    c.importo_cents,
+                    str(c.aliquota_iva),
+                    c.natura,
+                )
+                for c in invoice.casse
+            ],
+        )
+        connection.executemany(
+            "INSERT INTO vat_summary VALUES (?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     invoice_id,
@@ -176,6 +247,7 @@ def save_invoice(
                     s.imposta_cents,
                     s.esigibilita_iva,
                     s.natura,
+                    str(s.arrotondamento),
                 )
                 for s in invoice.vat_summary
             ],

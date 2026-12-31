@@ -10,7 +10,6 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "streamlit>=1.40",
-    "requests>=2.31",
     "pdfplumber>=0.11",
     "asn1crypto>=1.5",
     "lxml>=5",
@@ -24,7 +23,6 @@ dev = [
     "hypothesis>=6.100",
     "mypy>=1.10",
     "ruff>=0.5",
-    "types-requests",
     "types-lxml",
 ]
 

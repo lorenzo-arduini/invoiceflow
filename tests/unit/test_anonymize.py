@@ -14,9 +14,9 @@ from invoiceflow.anonymize import (
     load_key,
     main,
 )
-from invoiceflow.antifraud import find_frauds
 from invoiceflow.checks import check_invoice, iban_is_valid, partita_iva_is_valid
 from invoiceflow.checks.schema import schema_findings
+from invoiceflow.duplicates import find_duplicates, load_invoices
 from invoiceflow.generator import DatasetConfig, generate_dataset, write_dataset
 from invoiceflow.importers.ingest import ingest_folder
 from invoiceflow.importers.xml_parser import InvoiceFormatError, parse_invoices
@@ -139,19 +139,21 @@ def test_the_key_is_kept(tmp_path: Path) -> None:
     assert load_key(key) == load_key(key)
 
 
-def test_the_rules_find_the_same_things_on_the_copies(tmp_path: Path) -> None:
+def test_the_same_errors_and_duplicates_are_found_on_the_copies(tmp_path: Path) -> None:
     write_dataset(generate_dataset(DatasetConfig(n_invoices=150, seed=4)), tmp_path / "gen")
     anonymize_folder(tmp_path / "gen" / "invoices", tmp_path / "copies", tmp_path / "a.key")
     results = []
     for folder, name in ((tmp_path / "gen" / "invoices", "a"), (tmp_path / "copies", "b")):
         connection = storage.connect(tmp_path / f"{name}.sqlite")
         report = ingest_folder(folder, connection)
-        # fake names are unrelated to the real ones, so look-alike names are not preserved
-        flags = [flag.rule for flag in find_frauds(connection) if flag.rule != "clone_supplier"]
-        rules = sorted(flags)
+        problems = sorted(
+            finding.code for p in storage.load_problems(connection) for finding in p.findings
+        )
+        copies = sorted(len(group) for group in find_duplicates(load_invoices(connection)))
         connection.close()
-        results.append((report.imported, report.with_problems, rules))
+        results.append((report.imported, problems, copies))
     assert results[0] == results[1]
+    assert results[0][1] and results[0][2]  # there was something to find
 
 
 # ---- PDF ------------------------------------------------------------------------------------

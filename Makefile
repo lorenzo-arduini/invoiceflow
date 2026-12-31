@@ -2,7 +2,7 @@
 # or override: make test PYTHON=.venv/bin/python
 PYTHON ?= python
 
-.PHONY: install test run lint typecheck cov check generate import duplicates frauds anonymize
+.PHONY: install test run lint typecheck cov check generate import duplicates anonymize
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -41,9 +41,6 @@ import:
 
 duplicates:
 	$(PYTHON) -m invoiceflow.duplicates --db $(DB)
-
-frauds:
-	$(PYTHON) -m invoiceflow.antifraud --db $(DB)
 
 # Anonymized copies of real invoices; the originals are only read
 ORIGINALS ?= data/originals
