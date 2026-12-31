@@ -146,8 +146,7 @@ python -m invoiceflow.antifraud.evaluate data/generated/seed12345
   under 2.5 times at each step are never flagged.
 - **PDFs:** scans are refused (no OCR).  Outside the official SdI layout, item lines are not read.
 - **Discounts, pension contributions, stamp duty and rounding** are read from XML but not from
-  PDFs, so a PDF using them can still get a warning. They are not stored in the archive or shown
-  in the dashboard yet.
+  PDFs, so a PDF using them can still get a warning.
 - **Grand total:** a total that is wrong by exactly the declared stamp duty, discount or rounding
   is not reported, because the specification does not say whether the total includes them.
 - **Signed files** named `.p7m` without `.xml` are not picked up by the import.
