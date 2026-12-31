@@ -14,15 +14,15 @@ from hypothesis import strategies as st
 from invoiceflow import storage
 from invoiceflow.checks import check_invoice
 from invoiceflow.checks.schema import schema_findings
-from invoiceflow.generator import (
+from invoiceflow.importers.xml_parser import parse_invoices
+from invoiceflow.model import Adjustment, Invoice, PensionContribution
+from tools.generator import (
     corrupt,
     invoice_to_xml,
     make_client,
     make_invoice,
     make_supplier,
 )
-from invoiceflow.importers.xml_parser import parse_invoices
-from invoiceflow.model import Adjustment, Invoice, PensionContribution
 
 CENT = Decimal("0.01")
 

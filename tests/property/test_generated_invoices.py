@@ -6,9 +6,9 @@ from random import Random
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from invoiceflow.generator import ERROR_KINDS, corrupt, make_client, make_invoice, make_supplier
 from invoiceflow.model import Invoice
 from tests.generator_helpers import broken_rules
+from tools.generator import ERROR_KINDS, corrupt, make_client, make_invoice, make_supplier
 
 
 @st.composite

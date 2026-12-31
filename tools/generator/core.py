@@ -14,9 +14,9 @@ from datetime import date, timedelta
 from decimal import Decimal
 from random import Random
 
-from invoiceflow.generator.ids import random_italian_iban, random_partita_iva
 from invoiceflow.model import Invoice, Line, Party, Payment, VatSummary
 from invoiceflow.money import from_cents, to_cents
+from tools.generator.ids import random_italian_iban, random_partita_iva
 
 _V22 = Decimal("22.00")
 _V10 = Decimal("10.00")

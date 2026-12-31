@@ -1,12 +1,12 @@
-"""Command line: python -m invoiceflow.generator --out data/generated/run1 --n 1000 --seed 42"""
+"""Command line: python -m tools.generator --out data/generated/run1 --n 1000 --seed 42"""
 
 import argparse
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
-from invoiceflow.generator.dataset import DatasetConfig, generate_dataset
-from invoiceflow.generator.output import INVOICES_DIR, write_dataset
+from tools.generator.dataset import DatasetConfig, generate_dataset
+from tools.generator.output import INVOICES_DIR, write_dataset
 
 
 def _rate(text: str) -> float:
@@ -19,7 +19,7 @@ def _rate(text: str) -> float:
 def main(argv: Sequence[str] | None = None) -> int:
     defaults = DatasetConfig()
     parser = argparse.ArgumentParser(
-        prog="python -m invoiceflow.generator",
+        prog="python -m tools.generator",
         description="Generate fake FatturaPA invoices with ground-truth labels.",
     )
     parser.add_argument("--out", type=Path, default=Path("data/generated/default"),

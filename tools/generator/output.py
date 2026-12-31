@@ -3,9 +3,9 @@
 import csv
 from pathlib import Path
 
-from invoiceflow.generator.dataset import Dataset
-from invoiceflow.generator.xml_writer import invoice_to_xml
 from invoiceflow.money import from_cents
+from tools.generator.dataset import Dataset
+from tools.generator.xml_writer import invoice_to_xml
 
 LABELS_FILE = "labels.csv"
 SUPPLIERS_FILE = "suppliers.csv"

@@ -8,7 +8,9 @@ from random import Random
 
 import pytest
 
-from invoiceflow.generator import (
+from invoiceflow.model import Invoice
+from tests.generator_helpers import broken_rules, iban_is_valid, partita_iva_is_valid
+from tools.generator import (
     ERROR_KINDS,
     DatasetConfig,
     corrupt,
@@ -18,19 +20,17 @@ from invoiceflow.generator import (
     make_invoice,
     make_supplier,
 )
-from invoiceflow.generator.__main__ import main
-from invoiceflow.generator.dataset import progressivo
-from invoiceflow.generator.ids import (
+from tools.generator.__main__ import main
+from tools.generator.dataset import progressivo
+from tools.generator.ids import (
     iban_check_digits,
     italian_cin,
     partita_iva_check_digit,
     random_italian_iban,
     random_partita_iva,
 )
-from invoiceflow.generator.scenarios import reformat_number
-from invoiceflow.generator.xml_writer import NAMESPACE, format_decimal
-from invoiceflow.model import Invoice
-from tests.generator_helpers import broken_rules, iban_is_valid, partita_iva_is_valid
+from tools.generator.scenarios import reformat_number
+from tools.generator.xml_writer import NAMESPACE, format_decimal
 
 
 def _invoice(seed: int) -> Invoice:

@@ -6,7 +6,14 @@ import pytest
 from reportlab.pdfgen import canvas
 
 from invoiceflow import storage
-from invoiceflow.anonymize import (
+from invoiceflow.checks import check_invoice, iban_is_valid, partita_iva_is_valid
+from invoiceflow.checks.schema import schema_findings
+from invoiceflow.duplicates import find_duplicates, load_invoices
+from invoiceflow.importers.ingest import ingest_folder
+from invoiceflow.importers.xml_parser import InvoiceFormatError, parse_invoices
+from tests.unit.test_p7m import make_p7m
+from tests.unit.test_xml_parser import SAMPLE
+from tools.anonymize import (
     Anonymizer,
     anonymize_folder,
     anonymize_xml,
@@ -14,15 +21,8 @@ from invoiceflow.anonymize import (
     load_key,
     main,
 )
-from invoiceflow.checks import check_invoice, iban_is_valid, partita_iva_is_valid
-from invoiceflow.checks.schema import schema_findings
-from invoiceflow.duplicates import find_duplicates, load_invoices
-from invoiceflow.generator import DatasetConfig, generate_dataset, write_dataset
-from invoiceflow.importers.ingest import ingest_folder
-from invoiceflow.importers.xml_parser import InvoiceFormatError, parse_invoices
-from invoiceflow.pdf_redact import redact_pdf
-from tests.unit.test_p7m import make_p7m
-from tests.unit.test_xml_parser import SAMPLE
+from tools.generator import DatasetConfig, generate_dataset, write_dataset
+from tools.pdf_redact import redact_pdf
 
 ANONYMIZER = Anonymizer(b"test key")
 

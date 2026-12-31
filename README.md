@@ -139,8 +139,8 @@ python -m invoiceflow.checks.evaluate data/generated/seed12345
 | `src/invoiceflow/checks/` | Correctness checks and the official schema |
 | `src/invoiceflow/duplicates.py` | Duplicate search, grouped by key instead of comparing every pair |
 | `src/invoiceflow/reports.py`, `dashboard.py` | Dashboard figures, and the Streamlit page |
-| `src/invoiceflow/generator/` | Fake invoices with labelled errors and duplicates |
-| `src/invoiceflow/anonymize.py`, `pdf_redact.py` | Anonymizer for XML, `.p7m` and PDF |
+| `tools/generator/` | Fake invoices with labelled errors and duplicates |
+| `tools/anonymize.py`, `pdf_redact.py` | Anonymizer for XML, `.p7m` and PDF |
 | `tests/unit/`, `tests/property/` | pytest tests, and hypothesis tests on thousands of random invoices |
 
 ## Development

@@ -7,9 +7,9 @@ from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from invoiceflow.checks import check_invoice, iban_is_valid, partita_iva_is_valid
-from invoiceflow.generator import ERROR_KINDS, corrupt, make_client, make_invoice, make_supplier
-from invoiceflow.generator.ids import random_italian_iban, random_partita_iva
 from invoiceflow.model import Invoice
+from tools.generator import ERROR_KINDS, corrupt, make_client, make_invoice, make_supplier
+from tools.generator.ids import random_italian_iban, random_partita_iva
 
 
 @st.composite

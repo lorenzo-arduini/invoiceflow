@@ -3,9 +3,9 @@ from pathlib import Path
 import pytest
 
 from invoiceflow.checks.schema import main, schema_findings
-from invoiceflow.generator import DatasetConfig, generate_dataset, invoice_to_xml
 from invoiceflow.importers.p7m import extract_xml
 from tests.unit.test_p7m import make_p7m
+from tools.generator import DatasetConfig, generate_dataset, invoice_to_xml
 
 SAMPLE = Path(__file__).parent.parent / "fixtures" / "IT01234567897_00001.xml"
 

@@ -10,15 +10,15 @@ from datetime import date, timedelta
 from random import Random
 from typing import Literal
 
-from invoiceflow.generator.core import (
+from invoiceflow.model import Invoice, Party
+from tools.generator.core import (
     SupplierProfile,
     format_number,
     make_client,
     make_invoice,
     make_supplier,
 )
-from invoiceflow.generator.scenarios import corrupt, reformat_number
-from invoiceflow.model import Invoice, Party
+from tools.generator.scenarios import corrupt, reformat_number
 
 Label = Literal["ok", "error", "duplicate"]
 

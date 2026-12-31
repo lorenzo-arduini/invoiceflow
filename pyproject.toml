@@ -13,7 +13,6 @@ dependencies = [
     "pdfplumber>=0.11",
     "asn1crypto>=1.5",
     "lxml>=5",
-    "reportlab>=4",
 ]
 
 [project.optional-dependencies]
@@ -24,6 +23,7 @@ dev = [
     "mypy>=1.10",
     "ruff>=0.5",
     "types-lxml",
+    "reportlab>=4",  # tools/pdf_redact.py draws the anonymized PDFs
 ]
 
 [tool.setuptools.packages.find]
@@ -39,18 +39,18 @@ addopts = "-ra"
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tools", "tests"]
 mypy_path = "src"
 
 [tool.ruff]
 line-length = 100
-src = ["src", "tests"]
+src = [".", "src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "N", "SIM"]
 
 [tool.coverage.run]
-source = ["src/invoiceflow"]
+source = ["src/invoiceflow", "tools"]
 branch = true
 
 [tool.coverage.report]

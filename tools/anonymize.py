@@ -1,6 +1,6 @@
 """Makes anonymized copies of real invoices (.xml, .xml.p7m and .pdf).
 
-    python -m invoiceflow.anonymize data/originals data/real/xml
+    python -m tools.anonymize data/originals data/real/xml
 
 The originals are only read. XML copies go to the target folder as plain .xml: a .p7m is
 unwrapped first, so its signature and the signer's certificate are left behind. PDFs are rebuilt
@@ -37,11 +37,11 @@ from lxml import etree
 
 from invoiceflow.checks import iban_is_valid, partita_iva_is_valid
 from invoiceflow.checks.schema import schema_findings
-from invoiceflow.generator.ids import random_italian_iban, random_partita_iva
 from invoiceflow.importers.p7m import extract_xml
 from invoiceflow.importers.xml_parser import InvoiceFormatError, parse_invoices
 from invoiceflow.model import Invoice, Party
-from invoiceflow.pdf_redact import Fakes, redact_pdf
+from tools.generator.ids import random_italian_iban, random_partita_iva
+from tools.pdf_redact import Fakes, redact_pdf
 
 _KEPT_FIELDS = """
     FormatoTrasmissione IdPaese RegimeFiscale Nazione TipoDocumento Divisa Data Numero
