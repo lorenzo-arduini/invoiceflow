@@ -31,17 +31,17 @@ def signed(number: Decimal) -> str:
 
 def adjustment(item: Adjustment) -> str:
     """A discount or surcharge, e.g. "-10.00%" or "€ +0.50"."""
-    sign = -1 if item.tipo == DISCOUNT else 1
-    if item.importo is not None:  # as in the checks, an amount wins over a percentage
-        return f"€ {signed(sign * item.importo)}"
-    return f"{signed(sign * (item.percentuale or Decimal(0)))}%"
+    sign = -1 if item.kind == DISCOUNT else 1
+    if item.amount is not None:  # as in the checks, an amount wins over a percentage
+        return f"€ {signed(sign * item.amount)}"
+    return f"{signed(sign * (item.percentage or Decimal(0)))}%"
 
 
 def header(detail: InvoiceDetail) -> Row:
     return {
         "Supplier": f"{detail.supplier} ({detail.supplier_vat})",
         "Customer": detail.customer,
-        "Document": f"{detail.tipo_documento} n. {detail.numero} of {detail.data}",
+        "Document": f"{detail.document_type} n. {detail.number} of {detail.issue_date}",
         "Total": euros(detail.total_cents),
         "File": detail.source_path,
     }
@@ -50,14 +50,14 @@ def header(detail: InvoiceDetail) -> Row:
 def line_rows(lines: Iterable[Line]) -> list[Row]:
     return [
         {
-            "#": str(line.numero_linea),
-            "description": line.descrizione,
-            "quantity": "" if line.quantita is None else str(line.quantita),
-            "unit price": str(line.prezzo_unitario),
-            "discounts": ", ".join(adjustment(item) for item in line.sconti),
-            "total": str(line.prezzo_totale),
-            "VAT %": str(line.aliquota_iva),
-            "natura": line.natura,
+            "#": str(line.line_number),
+            "description": line.description,
+            "quantity": "" if line.quantity is None else str(line.quantity),
+            "unit price": str(line.unit_price),
+            "discounts": ", ".join(adjustment(item) for item in line.adjustments),
+            "total": str(line.total_price),
+            "VAT %": str(line.vat_rate),
+            "natura": line.exemption_code,
         }
         for line in lines
     ]
@@ -67,27 +67,27 @@ def other_amount_rows(detail: InvoiceDetail) -> list[Row]:
     """Discounts on the whole document, pension contributions, stamp duty and rounding."""
     rows = [
         {"what": "Discount or surcharge on the whole document", "amount": adjustment(item)}
-        for item in detail.sconti
+        for item in detail.adjustments
     ]
-    for item in detail.casse:
-        vat = f"{item.aliquota_iva}% {item.natura}".strip()
-        what = f"Pension contribution {item.tipo} {item.aliquota}% (VAT {vat})"
-        rows.append({"what": what, "amount": euros(item.importo_cents)})
-    if detail.bollo_cents:
-        rows.append({"what": "Stamp duty", "amount": euros(detail.bollo_cents)})
-    if detail.arrotondamento_cents:
-        rows.append({"what": "Rounding of the total", "amount": euros(detail.arrotondamento_cents)})
+    for item in detail.pension_contributions:
+        vat = f"{item.vat_rate}% {item.exemption_code}".strip()
+        what = f"Pension contribution {item.kind} {item.rate}% (VAT {vat})"
+        rows.append({"what": what, "amount": euros(item.amount_cents)})
+    if detail.stamp_duty_cents:
+        rows.append({"what": "Stamp duty", "amount": euros(detail.stamp_duty_cents)})
+    if detail.rounding_cents:
+        rows.append({"what": "Rounding of the total", "amount": euros(detail.rounding_cents)})
     return rows
 
 
 def vat_rows(summaries: Iterable[VatSummary]) -> list[Row]:
     return [
         {
-            "VAT %": str(summary.aliquota_iva),
-            "natura": summary.natura,
-            "rounding": signed(summary.arrotondamento) if summary.arrotondamento else "",
-            "taxable": euros(summary.imponibile_cents),
-            "VAT": euros(summary.imposta_cents),
+            "VAT %": str(summary.vat_rate),
+            "natura": summary.exemption_code,
+            "rounding": signed(summary.rounding) if summary.rounding else "",
+            "taxable": euros(summary.taxable_cents),
+            "VAT": euros(summary.vat_cents),
         }
         for summary in summaries
     ]
@@ -96,9 +96,9 @@ def vat_rows(summaries: Iterable[VatSummary]) -> list[Row]:
 def payment_rows(payments: Iterable[Payment]) -> list[Row]:
     return [
         {
-            "method": payment.modalita,
-            "due": "" if payment.data_scadenza is None else payment.data_scadenza.isoformat(),
-            "amount": "" if payment.importo_cents is None else euros(payment.importo_cents),
+            "method": payment.method,
+            "due": "" if payment.due_date is None else payment.due_date.isoformat(),
+            "amount": "" if payment.amount_cents is None else euros(payment.amount_cents),
             "IBAN": payment.iban,
         }
         for payment in payments

@@ -50,12 +50,12 @@ def parse_invoices(xml: bytes, *, source_path: str = "", source_sha256: str = ""
         raise InvoiceFormatError(f"the root element is <{root.tag}>, not <FatturaElettronica>")
 
     header = _child(root, "FatturaElettronicaHeader")
-    cedente = _party(_child(header, "CedentePrestatore"))
-    cessionario = _party(_child(header, "CessionarioCommittente"))
+    supplier = _party(_child(header, "CedentePrestatore"))
+    customer = _party(_child(header, "CessionarioCommittente"))
     bodies = root.findall("FatturaElettronicaBody")
     if not bodies:
         raise InvoiceFormatError("missing <FatturaElettronicaBody>")
-    return [_invoice(body, cedente, cessionario, source_path, source_sha256) for body in bodies]
+    return [_invoice(body, supplier, customer, source_path, source_sha256) for body in bodies]
 
 
 def _drop_namespaces(root: ET.Element) -> None:
@@ -66,27 +66,29 @@ def _drop_namespaces(root: ET.Element) -> None:
 
 
 def _invoice(
-    body: ET.Element, cedente: Party, cessionario: Party, source_path: str, source_sha256: str
+    body: ET.Element, supplier: Party, customer: Party, source_path: str, source_sha256: str
 ) -> Invoice:
     general = _child(body, "DatiGenerali/DatiGeneraliDocumento")
     total = _optional(general, "ImportoTotaleDocumento")
     goods = _child(body, "DatiBeniServizi")
     return Invoice(
-        tipo_documento=_required(general, "TipoDocumento"),
-        divisa=_required(general, "Divisa"),
-        data=_date(_required(general, "Data")),
-        numero=_required(general, "Numero"),
-        importo_totale_cents=None if total is None else to_cents(_decimal(total)),
-        ritenuta_cents=sum(
+        document_type=_required(general, "TipoDocumento"),
+        currency=_required(general, "Divisa"),
+        issue_date=_date(_required(general, "Data")),
+        number=_required(general, "Numero"),
+        total_cents=None if total is None else to_cents(_decimal(total)),
+        withholding_cents=sum(
             to_cents(_decimal(_required(element, "ImportoRitenuta")))
             for element in general.findall("DatiRitenuta")
         ),
-        bollo_cents=_stamp_duty(general),
-        casse=tuple(_pension(element) for element in general.findall("DatiCassaPrevidenziale")),
-        sconti=_adjustments(general),
-        arrotondamento_cents=to_cents(_decimal(_text(general, "Arrotondamento") or "0")),
-        cedente=cedente,
-        cessionario=cessionario,
+        stamp_duty_cents=_stamp_duty(general),
+        pension_contributions=tuple(
+            _pension(element) for element in general.findall("DatiCassaPrevidenziale")
+        ),
+        adjustments=_adjustments(general),
+        rounding_cents=to_cents(_decimal(_text(general, "Arrotondamento") or "0")),
+        supplier=supplier,
+        customer=customer,
         lines=[_line(element) for element in goods.findall("DettaglioLinee")],
         vat_summary=[_summary(element) for element in goods.findall("DatiRiepilogo")],
         payments=[
@@ -98,27 +100,27 @@ def _invoice(
 
 
 def _party(element: ET.Element) -> Party:
-    data = _child(element, "DatiAnagrafici")
-    sede = _child(element, "Sede")
-    indirizzo = _required(sede, "Indirizzo")
-    civico = _optional(sede, "NumeroCivico")
-    denominazione = _text(data, "Anagrafica/Denominazione")
-    if not denominazione:
+    identity = _child(element, "DatiAnagrafici")
+    office = _child(element, "Sede")
+    address = _required(office, "Indirizzo")
+    street_number = _optional(office, "NumeroCivico")
+    company_name = _text(identity, "Anagrafica/Denominazione")
+    if not company_name:
         # a person: Nome and Cognome take the place of Denominazione
-        _required(data, "Anagrafica/Nome")
-        _required(data, "Anagrafica/Cognome")
+        _required(identity, "Anagrafica/Nome")
+        _required(identity, "Anagrafica/Cognome")
     return Party(
-        denominazione=denominazione,
-        nome=_text(data, "Anagrafica/Nome"),
-        cognome=_text(data, "Anagrafica/Cognome"),
-        id_paese=_text(data, "IdFiscaleIVA/IdPaese"),
-        partita_iva=_text(data, "IdFiscaleIVA/IdCodice"),
-        codice_fiscale=_text(data, "CodiceFiscale"),
-        indirizzo=indirizzo if civico is None else f"{indirizzo} {civico}",
-        cap=_required(sede, "CAP"),
-        comune=_required(sede, "Comune"),
-        provincia=_text(sede, "Provincia"),
-        nazione=_required(sede, "Nazione"),
+        company_name=company_name,
+        first_name=_text(identity, "Anagrafica/Nome"),
+        last_name=_text(identity, "Anagrafica/Cognome"),
+        country_code=_text(identity, "IdFiscaleIVA/IdPaese"),
+        vat_number=_text(identity, "IdFiscaleIVA/IdCodice"),
+        tax_code=_text(identity, "CodiceFiscale"),
+        address=address if street_number is None else f"{address} {street_number}",
+        postal_code=_required(office, "CAP"),
+        city=_required(office, "Comune"),
+        province=_text(office, "Provincia"),
+        country=_required(office, "Nazione"),
     )
 
 
@@ -131,11 +133,11 @@ def _stamp_duty(general: ET.Element) -> int:
 
 def _pension(element: ET.Element) -> PensionContribution:
     return PensionContribution(
-        tipo=_required(element, "TipoCassa"),
-        aliquota=_decimal(_required(element, "AlCassa")),
-        importo_cents=to_cents(_decimal(_required(element, "ImportoContributoCassa"))),
-        aliquota_iva=_decimal(_required(element, "AliquotaIVA")),
-        natura=_text(element, "Natura"),
+        kind=_required(element, "TipoCassa"),
+        rate=_decimal(_required(element, "AlCassa")),
+        amount_cents=to_cents(_decimal(_required(element, "ImportoContributoCassa"))),
+        vat_rate=_decimal(_required(element, "AliquotaIVA")),
+        exemption_code=_text(element, "Natura"),
     )
 
 
@@ -143,49 +145,49 @@ def _adjustments(element: ET.Element) -> tuple[Adjustment, ...]:
     """The discounts and surcharges of a line, or of the document, in the order written."""
     found = []
     for child in element.findall("ScontoMaggiorazione"):
-        percentuale, importo = _optional(child, "Percentuale"), _optional(child, "Importo")
+        percentage, amount = _optional(child, "Percentuale"), _optional(child, "Importo")
         found.append(
             Adjustment(
-                tipo=_required(child, "Tipo"),
-                percentuale=None if percentuale is None else _decimal(percentuale),
-                importo=None if importo is None else _decimal(importo),
+                kind=_required(child, "Tipo"),
+                percentage=None if percentage is None else _decimal(percentage),
+                amount=None if amount is None else _decimal(amount),
             )
         )
     return tuple(found)
 
 
 def _line(element: ET.Element) -> Line:
-    quantita = _optional(element, "Quantita")
+    quantity = _optional(element, "Quantita")
     return Line(
-        numero_linea=_line_number(_required(element, "NumeroLinea")),
-        descrizione=_required(element, "Descrizione"),
-        quantita=None if quantita is None else _decimal(quantita),
-        unita_misura=_text(element, "UnitaMisura"),
-        prezzo_unitario=_decimal(_required(element, "PrezzoUnitario")),
-        prezzo_totale=_decimal(_required(element, "PrezzoTotale")),
-        aliquota_iva=_decimal(_required(element, "AliquotaIVA")),
-        natura=_text(element, "Natura"),
-        sconti=_adjustments(element),
+        line_number=_line_number(_required(element, "NumeroLinea")),
+        description=_required(element, "Descrizione"),
+        quantity=None if quantity is None else _decimal(quantity),
+        unit=_text(element, "UnitaMisura"),
+        unit_price=_decimal(_required(element, "PrezzoUnitario")),
+        total_price=_decimal(_required(element, "PrezzoTotale")),
+        vat_rate=_decimal(_required(element, "AliquotaIVA")),
+        exemption_code=_text(element, "Natura"),
+        adjustments=_adjustments(element),
     )
 
 
 def _summary(element: ET.Element) -> VatSummary:
     return VatSummary(
-        aliquota_iva=_decimal(_required(element, "AliquotaIVA")),
-        imponibile_cents=to_cents(_decimal(_required(element, "ImponibileImporto"))),
-        imposta_cents=to_cents(_decimal(_required(element, "Imposta"))),
-        esigibilita_iva=_text(element, "EsigibilitaIVA"),
-        natura=_text(element, "Natura"),
-        arrotondamento=_decimal(_text(element, "Arrotondamento") or "0"),
+        vat_rate=_decimal(_required(element, "AliquotaIVA")),
+        taxable_cents=to_cents(_decimal(_required(element, "ImponibileImporto"))),
+        vat_cents=to_cents(_decimal(_required(element, "Imposta"))),
+        vat_payability=_text(element, "EsigibilitaIVA"),
+        exemption_code=_text(element, "Natura"),
+        rounding=_decimal(_text(element, "Arrotondamento") or "0"),
     )
 
 
 def _payment(element: ET.Element) -> Payment:
-    scadenza = _optional(element, "DataScadenzaPagamento")
+    due = _optional(element, "DataScadenzaPagamento")
     return Payment(
-        modalita=_required(element, "ModalitaPagamento"),
-        data_scadenza=None if scadenza is None else _date(scadenza),
-        importo_cents=to_cents(_decimal(_required(element, "ImportoPagamento"))),
+        method=_required(element, "ModalitaPagamento"),
+        due_date=None if due is None else _date(due),
+        amount_cents=to_cents(_decimal(_required(element, "ImportoPagamento"))),
         iban=_text(element, "IBAN"),
     )
 

@@ -54,6 +54,8 @@ Without an activated venv: `make check PYTHON=.venv/bin/python`.
 
 - `src/invoiceflow/importers/` — XML, `.p7m`, PDF readers
 - `src/invoiceflow/checks/` — arithmetic, VAT number, IBAN, date checks
+- `src/invoiceflow/model.py` — what an invoice is; `storage.py` — the SQLite archive; `upgrade.py` —
+  converts archives made by older versions
 - `src/invoiceflow/money.py` — money helpers (integer cents / `Decimal`)
 - `src/invoiceflow/reports.py` — the dashboard's data (plain values); `display.py` — the same as text;
   `dashboard.py` — Streamlit entry point
@@ -69,6 +71,9 @@ Without an activated venv: `make check PYTHON=.venv/bin/python`.
   spec says. Use the helpers in `money.py`.
 - **Portable**: must run on Windows and Linux. Use `pathlib`, open files with an explicit
   `encoding=`, no shell-outs to external programs (read `.p7m` with a Python library).
+- **English names**: variables, fields and database columns are in English. `model.py` gives the
+  FatturaPA element behind each field. Italian stays only where it is data: XML element names, words
+  looked for in PDFs, messages that name an element.
 - **Typed**: all code passes `mypy --strict` and `ruff`.
 - **Tested**: every check gets unit tests; invariants like
   "sum of lines = taxable amount" get hypothesis property tests over thousands of random invoices.

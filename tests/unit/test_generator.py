@@ -9,7 +9,7 @@ from random import Random
 import pytest
 
 from invoiceflow.model import Invoice
-from tests.generator_helpers import broken_rules, iban_is_valid, partita_iva_is_valid
+from tests.generator_helpers import broken_rules, iban_is_valid, italian_vat_is_valid
 from tools.generator import (
     ERROR_KINDS,
     DatasetConfig,
@@ -21,13 +21,13 @@ from tools.generator import (
     make_supplier,
 )
 from tools.generator.__main__ import main
-from tools.generator.dataset import progressivo
+from tools.generator.dataset import file_number
 from tools.generator.ids import (
     iban_check_digits,
     italian_cin,
-    partita_iva_check_digit,
+    italian_vat_check_digit,
     random_italian_iban,
-    random_partita_iva,
+    random_italian_vat,
 )
 from tools.generator.scenarios import reformat_number
 from tools.generator.xml_writer import NAMESPACE, format_decimal
@@ -41,8 +41,8 @@ def _invoice(seed: int) -> Invoice:
 
 # --- identifiers -----------------------------------------------------------------------------
 
-def test_partita_iva_check_digit_known_example() -> None:
-    assert partita_iva_check_digit("0123456789") == "7"
+def test_italian_vat_check_digit_known_example() -> None:
+    assert italian_vat_check_digit("0123456789") == "7"
 
 
 def test_italian_iban_known_example() -> None:
@@ -54,7 +54,7 @@ def test_italian_iban_known_example() -> None:
 def test_random_identifiers_are_valid() -> None:
     rng = Random(1)
     for _ in range(500):
-        assert partita_iva_is_valid(random_partita_iva(rng))
+        assert italian_vat_is_valid(random_italian_vat(rng))
         iban = random_italian_iban(rng)
         assert len(iban) == 27 and iban_is_valid(iban)
 
@@ -67,10 +67,10 @@ def test_generated_invoice_is_correct() -> None:
 
 def test_money_is_never_float() -> None:
     inv = _invoice(3)
-    assert isinstance(inv.importo_totale_cents, int)
+    assert isinstance(inv.total_cents, int)
     for line in inv.lines:
-        assert isinstance(line.prezzo_unitario, Decimal)
-        assert isinstance(line.prezzo_totale, Decimal)
+        assert isinstance(line.unit_price, Decimal)
+        assert isinstance(line.total_price, Decimal)
 
 
 # --- errors ----------------------------------------------------------------------------------
@@ -103,10 +103,10 @@ def test_unknown_error_kind_is_rejected() -> None:
 
 def test_reformat_number_keeps_the_digits() -> None:
     rng = Random(0)
-    for numero in ("42", "2026/042", "FT00042", "A0007", "2026-0042"):
-        other = reformat_number(numero, rng)
-        assert other != numero
-        assert [int(x) for x in _digit_runs(other)] == [int(x) for x in _digit_runs(numero)]
+    for number in ("42", "2026/042", "FT00042", "A0007", "2026-0042"):
+        other = reformat_number(number, rng)
+        assert other != number
+        assert [int(x) for x in _digit_runs(other)] == [int(x) for x in _digit_runs(number)]
 
 
 def _digit_runs(text: str) -> list[str]:
@@ -114,12 +114,12 @@ def _digit_runs(text: str) -> list[str]:
     return re.findall(r"\d+", text)
 
 
-def test_progressivo() -> None:
-    assert progressivo(0) == "00000"
-    assert progressivo(35) == "0000Z"
-    assert progressivo(36) == "00010"
+def test_file_number() -> None:
+    assert file_number(0) == "00000"
+    assert file_number(35) == "0000Z"
+    assert file_number(36) == "00010"
     with pytest.raises(ValueError):
-        progressivo(36**5)
+        file_number(36**5)
 
 
 # --- dataset ---------------------------------------------------------------------------------
@@ -150,7 +150,7 @@ def test_dataset_labels_match_content() -> None:
             original = by_id[item.duplicate_of]
             assert original.label == "ok"
             assert item.invoice.lines == original.invoice.lines
-            assert item.invoice.cedente == original.invoice.cedente
+            assert item.invoice.supplier == original.invoice.supplier
 
 
 # --- XML -------------------------------------------------------------------------------------
@@ -167,10 +167,10 @@ def test_xml_contains_the_invoice_data() -> None:
     root = ET.fromstring(invoice_to_xml(inv, "00001"))
     assert root.tag == f"{{{NAMESPACE}}}FatturaElettronica"
     assert root.get("versione") == "FPR12"
-    assert root.findtext(".//CedentePrestatore//IdCodice") == inv.cedente.partita_iva
-    assert root.findtext(".//DatiGeneraliDocumento/Numero") == inv.numero
+    assert root.findtext(".//CedentePrestatore//IdCodice") == inv.supplier.vat_number
+    assert root.findtext(".//DatiGeneraliDocumento/Numero") == inv.number
     total = Decimal(root.findtext(".//ImportoTotaleDocumento") or "")
-    assert total * 100 == inv.importo_totale_cents
+    assert total * 100 == inv.total_cents
     line_totals = [Decimal(e.text or "") for e in root.iter("PrezzoTotale")]
     taxable = [Decimal(e.text or "") for e in root.iter("ImponibileImporto")]
     assert sum(line_totals) == sum(taxable)

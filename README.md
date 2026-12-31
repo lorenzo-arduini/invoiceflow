@@ -135,7 +135,7 @@ python -m invoiceflow.checks.evaluate data/generated/seed12345
 | `src/invoiceflow/model.py` | The shared description of an invoice, used by every module |
 | `src/invoiceflow/money.py` | Money as integer cents or `Decimal`, never `float` |
 | `src/invoiceflow/importers/` | XML, `.p7m` and PDF readers, and the folder import |
-| `src/invoiceflow/storage.py` | The SQLite archive |
+| `src/invoiceflow/storage.py`, `upgrade.py` | The SQLite archive, and the conversion of older ones |
 | `src/invoiceflow/checks/` | Correctness checks and the official schema |
 | `src/invoiceflow/duplicates.py` | Duplicate search, grouped by key instead of comparing every pair |
 | `src/invoiceflow/reports.py` | The data the dashboard shows, read and computed from the archive |

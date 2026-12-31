@@ -54,7 +54,7 @@ class Dataset:
     invoices: tuple[GeneratedInvoice, ...]
 
 
-def progressivo(index: int) -> str:
+def file_number(index: int) -> str:
     """5-character alphanumeric ProgressivoInvio, as in SdI file names."""
     chars = []
     for _ in range(5):
@@ -66,7 +66,7 @@ def progressivo(index: int) -> str:
 
 
 def file_id_for(invoice: Invoice, index: int) -> str:
-    return f"{invoice.cedente.id_paese}{invoice.cedente.partita_iva}_{progressivo(index)}"
+    return f"{invoice.supplier.country_code}{invoice.supplier.vat_number}_{file_number(index)}"
 
 
 def generate_dataset(config: DatasetConfig) -> Dataset:
@@ -88,14 +88,14 @@ def generate_dataset(config: DatasetConfig) -> Dataset:
     dates = sorted(config.start + timedelta(days=rng.randrange(config.days))
                    for _ in range(n_base))
 
-    next_number = {s.party.partita_iva: 1 for s in suppliers}
+    next_number = {s.party.vat_number: 1 for s in suppliers}
     items: list[GeneratedInvoice] = []
     for index, issue_date in enumerate(dates):
         supplier = rng.choices(suppliers, weights)[0]
-        key = supplier.party.partita_iva
-        numero = format_number(supplier.number_format, next_number[key], issue_date.year)
+        key = supplier.party.vat_number
+        number = format_number(supplier.number_format, next_number[key], issue_date.year)
         next_number[key] += 1
-        invoice = make_invoice(rng, supplier, client, issue_date, numero)
+        invoice = make_invoice(rng, supplier, client, issue_date, number)
 
         label: Label = "ok"
         kind = detail = ""
@@ -112,17 +112,17 @@ def generate_dataset(config: DatasetConfig) -> Dataset:
         original = rng.choice(originals)
         invoice = original.invoice
         if rng.random() < 0.5:
-            invoice = replace(invoice, numero=reformat_number(invoice.numero, rng))
-        if invoice.numero == original.invoice.numero:
+            invoice = replace(invoice, number=reformat_number(invoice.number, rng))
+        if invoice.number == original.invoice.number:
             detail = "same invoice uploaded again under another file name"
         else:
-            detail = f"same invoice, numero written {invoice.numero!r} instead of " \
-                     f"{original.invoice.numero!r}"
+            detail = f"same invoice, number written {invoice.number!r} instead of " \
+                     f"{original.invoice.number!r}"
         items.append(GeneratedInvoice(
             file_id=file_id_for(invoice, n_base + k), invoice=invoice,
             spend_category=original.spend_category, label="duplicate", detail=detail,
             duplicate_of=original.file_id,
         ))
     # Re-uploads land among the invoices of the same day; stable sort keeps originals first.
-    items.sort(key=lambda item: item.invoice.data)
+    items.sort(key=lambda item: item.invoice.issue_date)
     return Dataset(client=client, suppliers=tuple(suppliers), invoices=tuple(items))

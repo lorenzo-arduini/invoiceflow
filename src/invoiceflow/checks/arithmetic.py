@@ -52,28 +52,28 @@ DISCOUNT = "SC"  # the other Tipo is MG, a surcharge
 def adjusted(amount: Decimal, adjustments: Iterable[Adjustment]) -> Decimal:
     """The amount after its discounts and surcharges, applied one after the other."""
     for adjustment in adjustments:
-        if adjustment.importo is not None:
-            change = adjustment.importo
+        if adjustment.amount is not None:
+            change = adjustment.amount
         else:
-            change = amount * (adjustment.percentuale or Decimal(0)) / 100
-        amount += -change if adjustment.tipo == DISCOUNT else change
+            change = amount * (adjustment.percentage or Decimal(0)) / 100
+        amount += -change if adjustment.kind == DISCOUNT else change
     return amount
 
 
 def check_line_totals(invoice: Invoice) -> list[Finding]:
     findings = []
     for line in invoice.lines:
-        quantity = Decimal(1) if line.quantita is None else line.quantita
-        price = adjusted(line.prezzo_unitario, line.sconti)
+        quantity = Decimal(1) if line.quantity is None else line.quantity
+        price = adjusted(line.unit_price, line.adjustments)
         expected = quantity * price
-        if abs(expected - line.prezzo_totale) > LINE_TOLERANCE:
-            before = f" ({line.prezzo_unitario} before discounts)" if line.sconti else ""
+        if abs(expected - line.total_price) > LINE_TOLERANCE:
+            before = f" ({line.unit_price} before discounts)" if line.adjustments else ""
             findings.append(
                 Finding(
                     "line_total",
-                    f"DettaglioLinee[{line.numero_linea}]/PrezzoTotale",
-                    f"line {line.numero_linea}: {quantity} x {price}{before} = "
-                    f"{expected}, but PrezzoTotale is {line.prezzo_totale}",
+                    f"DettaglioLinee[{line.line_number}]/PrezzoTotale",
+                    f"line {line.line_number}: {quantity} x {price}{before} = "
+                    f"{expected}, but PrezzoTotale is {line.total_price}",
                 )
             )
     return findings
@@ -83,24 +83,24 @@ def check_taxable_amounts(invoice: Invoice) -> list[Finding]:
     findings = []
     sums: dict[tuple[Decimal, str], Decimal] = {}
     for line in invoice.lines:
-        key = (line.aliquota_iva, line.natura)
-        sums[key] = sums.get(key, Decimal(0)) + line.prezzo_totale
-    for contribution in invoice.casse:
-        key = (contribution.aliquota_iva, contribution.natura)
-        sums[key] = sums.get(key, Decimal(0)) + from_cents(contribution.importo_cents)
-    items = "lines and pension contributions" if invoice.casse else "lines"
+        key = (line.vat_rate, line.exemption_code)
+        sums[key] = sums.get(key, Decimal(0)) + line.total_price
+    for contribution in invoice.pension_contributions:
+        key = (contribution.vat_rate, contribution.exemption_code)
+        sums[key] = sums.get(key, Decimal(0)) + from_cents(contribution.amount_cents)
+    items = "lines and pension contributions" if invoice.pension_contributions else "lines"
     summarised = set()
     for summary in invoice.vat_summary:
-        key = (summary.aliquota_iva, summary.natura)
+        key = (summary.vat_rate, summary.exemption_code)
         summarised.add(key)
-        expected = to_cents(sums.get(key, Decimal(0)) + summary.arrotondamento)
-        if abs(expected - summary.imponibile_cents) > TAXABLE_TOLERANCE_CENTS:
+        expected = to_cents(sums.get(key, Decimal(0)) + summary.rounding)
+        if abs(expected - summary.taxable_cents) > TAXABLE_TOLERANCE_CENTS:
             findings.append(
                 Finding(
                     "taxable_amount",
                     f"DatiRiepilogo[{_rate(key)}]/ImponibileImporto",
                     f"the {items} at {_rate(key)} add up to {from_cents(expected)}, "
-                    f"but ImponibileImporto is {from_cents(summary.imponibile_cents)}",
+                    f"but ImponibileImporto is {from_cents(summary.taxable_cents)}",
                 )
             )
     for key in sums.keys() - summarised:
@@ -117,32 +117,32 @@ def check_taxable_amounts(invoice: Invoice) -> list[Finding]:
 def check_vat_amounts(invoice: Invoice) -> list[Finding]:
     findings = []
     for summary in invoice.vat_summary:
-        expected = to_cents(from_cents(summary.imponibile_cents) * summary.aliquota_iva / 100)
-        if abs(expected - summary.imposta_cents) > VAT_TOLERANCE_CENTS:
-            key = (summary.aliquota_iva, summary.natura)
+        expected = to_cents(from_cents(summary.taxable_cents) * summary.vat_rate / 100)
+        if abs(expected - summary.vat_cents) > VAT_TOLERANCE_CENTS:
+            key = (summary.vat_rate, summary.exemption_code)
             findings.append(
                 Finding(
                     "vat_amount",
                     f"DatiRiepilogo[{_rate(key)}]/Imposta",
-                    f"{from_cents(summary.imponibile_cents)} x {summary.aliquota_iva}% = "
-                    f"{from_cents(expected)}, but Imposta is {from_cents(summary.imposta_cents)}",
+                    f"{from_cents(summary.taxable_cents)} x {summary.vat_rate}% = "
+                    f"{from_cents(expected)}, but Imposta is {from_cents(summary.vat_cents)}",
                 )
             )
     return findings
 
 
 def check_document_total(invoice: Invoice) -> list[Finding]:
-    if invoice.importo_totale_cents is None:
+    if invoice.total_cents is None:
         return []
-    expected = sum(s.imponibile_cents + s.imposta_cents for s in invoice.vat_summary)
-    discounted = to_cents(adjusted(from_cents(expected), invoice.sconti))
+    expected = sum(s.taxable_cents + s.vat_cents for s in invoice.vat_summary)
+    discounted = to_cents(adjusted(from_cents(expected), invoice.adjustments))
     accepted = {
         amount + stamp_duty + rounding
         for amount in (expected, discounted)
-        for stamp_duty in (0, invoice.bollo_cents)
-        for rounding in (0, invoice.arrotondamento_cents)
+        for stamp_duty in (0, invoice.stamp_duty_cents)
+        for rounding in (0, invoice.rounding_cents)
     }
-    if invoice.importo_totale_cents in accepted:
+    if invoice.total_cents in accepted:
         return []
     others = ", ".join(str(from_cents(amount)) for amount in sorted(accepted - {expected}))
     with_extras = f" (or {others} with discounts, stamp duty or rounding)" if others else ""
@@ -151,36 +151,36 @@ def check_document_total(invoice: Invoice) -> list[Finding]:
             "document_total",
             "DatiGeneraliDocumento/ImportoTotaleDocumento",
             f"taxable amounts plus VAT add up to {from_cents(expected)}{with_extras}, but "
-            f"ImportoTotaleDocumento is {from_cents(invoice.importo_totale_cents)}",
+            f"ImportoTotaleDocumento is {from_cents(invoice.total_cents)}",
         )
     ]
 
 
 def check_payment_amounts(invoice: Invoice) -> list[Finding]:
-    amounts = [p.importo_cents for p in invoice.payments if p.importo_cents is not None]
-    if not amounts or invoice.importo_totale_cents is None:
+    amounts = [p.amount_cents for p in invoice.payments if p.amount_cents is not None]
+    if not amounts or invoice.total_cents is None:
         return []
     paid = sum(amounts)
-    net = invoice.importo_totale_cents - invoice.ritenuta_cents
-    if paid - invoice.importo_totale_cents in {
+    net = invoice.total_cents - invoice.withholding_cents
+    if paid - invoice.total_cents in {
         rounding - withheld
-        for rounding in (0, invoice.arrotondamento_cents)
-        for withheld in (0, invoice.ritenuta_cents)
+        for rounding in (0, invoice.rounding_cents)
+        for withheld in (0, invoice.withholding_cents)
     }:
         return []
     withholding = (
-        f" ({from_cents(net)} after withholding tax)" if invoice.ritenuta_cents else ""
+        f" ({from_cents(net)} after withholding tax)" if invoice.withholding_cents else ""
     )
     return [
         Finding(
             "payment_amount",
             "DatiPagamento/DettaglioPagamento/ImportoPagamento",
             f"the payments add up to {from_cents(paid)}, but ImportoTotaleDocumento is "
-            f"{from_cents(invoice.importo_totale_cents)}{withholding}",
+            f"{from_cents(invoice.total_cents)}{withholding}",
         )
     ]
 
 
 def _rate(key: tuple[Decimal, str]) -> str:
-    rate, natura = key
-    return f"{rate}%" if not natura else f"{rate}% {natura}"
+    rate, exemption_code = key
+    return f"{rate}%" if not exemption_code else f"{rate}% {exemption_code}"

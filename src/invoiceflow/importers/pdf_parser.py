@@ -63,7 +63,7 @@ _VAT_SIMPLE = re.compile(rf"\bIVA\s+(?:al\s+)?{_RATE}{_EURO}{_AMOUNT}", _FLAGS)
 _TAXABLE = re.compile(rf"\bimponibile{_EURO}{_AMOUNT}", _FLAGS)
 # "Importo IVA € 0,00": the whole invoice charges no VAT (exempt, flat-rate scheme...)
 _NO_VAT = re.compile(rf"\b(?:importo|totale)\s+iva{_EURO}0+[.,]00\b", _FLAGS)
-_NATURA = re.compile(r"\bN[1-7](?:\.\d)?\b")
+_EXEMPTION_CODE = re.compile(r"\bN[1-7](?:\.\d)?\b")
 _WITHHOLDING = re.compile(
     r"\britenuta(?:\s+d['’]acconto)?(?:\s*\(?(?:al\s+)?\d{1,2}(?:[.,]\d{1,2})?\s*%\)?)?"
     rf"{_EURO}-?\s*(?:EUR|€)?\s*{_AMOUNT}",
@@ -89,25 +89,25 @@ def invoice_from_text(text: str, source_path: str = "", source_sha256: str = "")
     iban = _IBAN.search(text)
     due = _DUE_DATE.search(text)
     payment = Payment(
-        modalita="MP05" if iban else "",
-        data_scadenza=_date(due.group(1)) if due else None,
-        importo_cents=_cents(net.group(1)) if net else total,
+        method="MP05" if iban else "",
+        due_date=_date(due.group(1)) if due else None,
+        amount_cents=_cents(net.group(1)) if net else total,
         iban=re.sub(r"\s", "", iban.group()) if iban else "",
     )
     return Invoice(
-        tipo_documento="TD04" if re.search(r"nota\s+di\s+credito", text, _FLAGS) else "TD01",
-        divisa="EUR",
-        data=_issue_date(text),
-        numero=_number(text),
-        importo_totale_cents=total,
-        ritenuta_cents=_withholding(text),
-        cedente=Party(
-            denominazione=_supplier_name(text), id_paese="IT", partita_iva=supplier_vat
+        document_type="TD04" if re.search(r"nota\s+di\s+credito", text, _FLAGS) else "TD01",
+        currency="EUR",
+        issue_date=_issue_date(text),
+        number=_number(text),
+        total_cents=total,
+        withholding_cents=_withholding(text),
+        supplier=Party(
+            company_name=_supplier_name(text), country_code="IT", vat_number=supplier_vat
         ),
-        cessionario=Party(
-            denominazione=_customer_name(text),
-            id_paese="IT" if customer_vat else "",
-            partita_iva=customer_vat,
+        customer=Party(
+            company_name=_customer_name(text),
+            country_code="IT" if customer_vat else "",
+            vat_number=customer_vat,
         ),
         lines=[_summary_line(number, s) for number, s in enumerate(summaries, start=1)],
         vat_summary=summaries,
@@ -119,7 +119,7 @@ def invoice_from_text(text: str, source_path: str = "", source_sha256: str = "")
 
 def _sdi_invoice(text: str, source_path: str, source_sha256: str) -> Invoice:
     """The official SdI view: one labelled field per line, in fixed sections."""
-    supplier, customer, general = (
+    supplier_at, customer_at, general_at = (
         _section_start(text, heading)
         for heading in (r"Dati\s+del\s+cedente", r"Dati\s+del\s+cessionario",
                         r"Dati\s+generali\s+del\s+documento")
@@ -128,29 +128,29 @@ def _sdi_invoice(text: str, source_path: str, source_sha256: str) -> Invoice:
         _section_start(text, heading)
         for heading in (r"Dati\s+relativi\s+alle\s+linee", r"Dati\s+di\s+riepilogo")
     )
-    head = text[general:lines_at]
+    head = text[general_at:lines_at]
     total = _field(head, rf"Importo\s+totale\s+documento:\s*{_SDI_NUMBER}")
     after_summary = text[summary_at:]
     payments_at = re.search(r"Dati\s+relativi\s+al\s+pagamento", after_summary, _FLAGS)
     summary_text = after_summary[: payments_at.start()] if payments_at else after_summary
     payment_text = after_summary[payments_at.start() :] if payments_at else ""
-    cedente = _sdi_party(text[supplier:customer])
-    if not cedente.partita_iva:
+    supplier = _sdi_party(text[supplier_at:customer_at])
+    if not supplier.vat_number:
         raise InvoiceFormatError("supplier VAT number not found in the PDF")
     return Invoice(
-        tipo_documento=_required_field(head, r"Tipologia\s+documento:\s*(TD\w{2})", "type"),
-        divisa=_field(head, r"Valuta\s+importi:\s*([A-Z]{3})") or "EUR",
-        data=date.fromisoformat(
+        document_type=_required_field(head, r"Tipologia\s+documento:\s*(TD\w{2})", "type"),
+        currency=_field(head, r"Valuta\s+importi:\s*([A-Z]{3})") or "EUR",
+        issue_date=date.fromisoformat(
             _required_field(head, r"Data\s+documento:\s*(\d{4}-\d{2}-\d{2})", "date")
         ),
-        numero=_required_field(head, r"Numero\s+documento:[ \t]*(.+)", "number").strip(),
-        importo_totale_cents=None if total is None else to_cents(Decimal(total)),
-        ritenuta_cents=sum(
+        number=_required_field(head, r"Numero\s+documento:[ \t]*(.+)", "number").strip(),
+        total_cents=None if total is None else to_cents(Decimal(total)),
+        withholding_cents=sum(
             abs(to_cents(Decimal(amount)))
             for amount in re.findall(rf"Importo\s+ritenuta:\s*{_SDI_NUMBER}", head, _FLAGS)
         ),
-        cedente=cedente,
-        cessionario=_sdi_party(text[customer:general]),
+        supplier=supplier,
+        customer=_sdi_party(text[customer_at:general_at]),
         lines=_sdi_lines(text[lines_at:summary_at]),
         vat_summary=_sdi_summaries(summary_text),
         payments=_sdi_payments(payment_text),
@@ -181,12 +181,12 @@ def _required_field(text: str, pattern: str, name: str) -> str:
 def _sdi_party(block: str) -> Party:
     vat = re.search(r"fini\s+IVA:\s*([A-Z]{2})\s*([A-Z0-9]+)", block, re.MULTILINE)
     return Party(
-        denominazione=_field(block, r"^Denominazione:[ \t]*(.+)") or "",
-        nome=_field(block, r"^Nome:[ \t]*(.+)") or "",
-        cognome=_field(block, r"^Cognome:[ \t]*(.+)") or "",
-        id_paese=vat.group(1) if vat else "",
-        partita_iva=vat.group(2) if vat else "",
-        codice_fiscale=_field(block, r"^Codice\s+fiscale:[ \t]*(\S+)") or "",
+        company_name=_field(block, r"^Denominazione:[ \t]*(.+)") or "",
+        first_name=_field(block, r"^Nome:[ \t]*(.+)") or "",
+        last_name=_field(block, r"^Cognome:[ \t]*(.+)") or "",
+        country_code=vat.group(1) if vat else "",
+        vat_number=vat.group(2) if vat else "",
+        tax_code=_field(block, r"^Codice\s+fiscale:[ \t]*(\S+)") or "",
     )
 
 
@@ -197,19 +197,19 @@ def _sdi_lines(block: str) -> list[Line]:
         quantity = _field(body, rf"Quantit[àa]:\s*{_SDI_NUMBER}")
         lines.append(
             Line(
-                numero_linea=int(number),
-                descrizione=_field(body, r"Descrizione\s+bene/servizio:[ \t]*(.+)") or "",
-                quantita=None if quantity is None else Decimal(quantity),
-                prezzo_unitario=Decimal(
+                line_number=int(number),
+                description=_field(body, r"Descrizione\s+bene/servizio:[ \t]*(.+)") or "",
+                quantity=None if quantity is None else Decimal(quantity),
+                unit_price=Decimal(
                     _required_field(body, rf"Valore\s+unitario:\s*{_SDI_NUMBER}", "unit price")
                 ),
-                prezzo_totale=Decimal(
+                total_price=Decimal(
                     _required_field(body, rf"Valore\s+totale:\s*{_SDI_NUMBER}", "line total")
                 ),
-                aliquota_iva=Decimal(
+                vat_rate=Decimal(
                     _required_field(body, rf"IVA\s*\(%\)\s*:?\s*{_SDI_NUMBER}", "line VAT rate")
                 ),
-                natura=_field(body, r"\b(N[1-7](?:\.\d+)?)\b") or "",
+                exemption_code=_field(body, r"\b(N[1-7](?:\.\d+)?)\b") or "",
             )
         )
     if not lines:
@@ -224,10 +224,10 @@ def _sdi_summaries(block: str) -> list[VatSummary]:
     )
     summaries = [
         VatSummary(
-            aliquota_iva=Decimal(rate),
-            imponibile_cents=to_cents(Decimal(taxable)),
-            imposta_cents=to_cents(Decimal(vat)),
-            natura=_field(between, r"\b(N[1-7](?:\.\d+)?)\b") or "",
+            vat_rate=Decimal(rate),
+            taxable_cents=to_cents(Decimal(taxable)),
+            vat_cents=to_cents(Decimal(vat)),
+            exemption_code=_field(between, r"\b(N[1-7](?:\.\d+)?)\b") or "",
         )
         for rate, between, taxable, vat in re.findall(pattern, block, _FLAGS | re.DOTALL)
     ]
@@ -244,9 +244,9 @@ def _sdi_payments(block: str) -> list[Payment]:
         iban = _IBAN.search(body)
         payments.append(
             Payment(
-                modalita=_field(body, r"\b(MP\d{2})\b") or "",
-                data_scadenza=date.fromisoformat(due) if due else None,
-                importo_cents=None if amount is None else to_cents(Decimal(amount)),
+                method=_field(body, r"\b(MP\d{2})\b") or "",
+                due_date=date.fromisoformat(due) if due else None,
+                amount_cents=None if amount is None else to_cents(Decimal(amount)),
                 iban=re.sub(r"\s", "", iban.group()) if iban else "",
             )
         )
@@ -356,27 +356,27 @@ def _vat_summaries(text: str) -> list[VatSummary]:
             rows = [("0", "", taxable.group(1), "0,00")]
     if not rows:
         raise InvoiceFormatError("VAT summary not found in the PDF")
-    natura = _NATURA.search(text)
+    printed = _EXEMPTION_CODE.search(text)
     return [
         VatSummary(
-            aliquota_iva=(value := _rate(rate)),
-            imponibile_cents=_cents(taxable_text),
-            imposta_cents=_cents(vat_text),
-            natura=code or (natura.group() if natura and value == 0 else ""),
+            vat_rate=(value := _rate(rate)),
+            taxable_cents=_cents(taxable_text),
+            vat_cents=_cents(vat_text),
+            exemption_code=code or (printed.group() if printed and value == 0 else ""),
         )
         for rate, code, taxable_text, vat_text in rows
     ]
 
 
 def _summary_line(number: int, summary: VatSummary) -> Line:
-    amount = from_cents(summary.imponibile_cents)
+    amount = from_cents(summary.taxable_cents)
     return Line(
-        numero_linea=number,
-        descrizione=f"Riepilogo IVA {summary.aliquota_iva}% (righe non lette dal PDF)",
-        prezzo_unitario=amount,
-        prezzo_totale=amount,
-        aliquota_iva=summary.aliquota_iva,
-        natura=summary.natura,
+        line_number=number,
+        description=f"Riepilogo IVA {summary.vat_rate}% (righe non lette dal PDF)",
+        unit_price=amount,
+        total_price=amount,
+        vat_rate=summary.vat_rate,
+        exemption_code=summary.exemption_code,
     )
 
 

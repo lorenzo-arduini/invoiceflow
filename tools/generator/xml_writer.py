@@ -33,122 +33,122 @@ def format_decimal(value: Decimal) -> str:
     return f"{value:.{places}f}"
 
 
-def _party(parent: ET.Element, tag: str, party: Party, regime: str | None) -> None:
+def _party(parent: ET.Element, tag: str, party: Party, tax_regime: str | None) -> None:
     node = _sub(parent, tag)
-    anagrafici = _sub(node, "DatiAnagrafici")
-    if party.partita_iva:
-        id_iva = _sub(anagrafici, "IdFiscaleIVA")
-        _sub(id_iva, "IdPaese", party.id_paese)
-        _sub(id_iva, "IdCodice", party.partita_iva)
-    if party.codice_fiscale:
-        _sub(anagrafici, "CodiceFiscale", party.codice_fiscale)
-    anagrafica = _sub(anagrafici, "Anagrafica")
-    if party.denominazione:
-        _sub(anagrafica, "Denominazione", party.denominazione)
+    identity = _sub(node, "DatiAnagrafici")
+    if party.vat_number:
+        vat_id = _sub(identity, "IdFiscaleIVA")
+        _sub(vat_id, "IdPaese", party.country_code)
+        _sub(vat_id, "IdCodice", party.vat_number)
+    if party.tax_code:
+        _sub(identity, "CodiceFiscale", party.tax_code)
+    name_node = _sub(identity, "Anagrafica")
+    if party.company_name:
+        _sub(name_node, "Denominazione", party.company_name)
     else:
-        _sub(anagrafica, "Nome", party.nome)
-        _sub(anagrafica, "Cognome", party.cognome)
-    if regime is not None:
-        _sub(anagrafici, "RegimeFiscale", regime)
-    sede = _sub(node, "Sede")
-    _sub(sede, "Indirizzo", party.indirizzo)
-    _sub(sede, "CAP", party.cap)
-    _sub(sede, "Comune", party.comune)
-    if party.provincia:
-        _sub(sede, "Provincia", party.provincia)
-    _sub(sede, "Nazione", party.nazione)
+        _sub(name_node, "Nome", party.first_name)
+        _sub(name_node, "Cognome", party.last_name)
+    if tax_regime is not None:
+        _sub(identity, "RegimeFiscale", tax_regime)
+    office = _sub(node, "Sede")
+    _sub(office, "Indirizzo", party.address)
+    _sub(office, "CAP", party.postal_code)
+    _sub(office, "Comune", party.city)
+    if party.province:
+        _sub(office, "Provincia", party.province)
+    _sub(office, "Nazione", party.country)
 
 
 def _adjustments(parent: ET.Element, adjustments: Iterable[Adjustment]) -> None:
     for adjustment in adjustments:
         node = _sub(parent, "ScontoMaggiorazione")
-        _sub(node, "Tipo", adjustment.tipo)
-        if adjustment.percentuale is not None:
-            _sub(node, "Percentuale", format_decimal(adjustment.percentuale))
-        if adjustment.importo is not None:
-            _sub(node, "Importo", format_decimal(adjustment.importo))
+        _sub(node, "Tipo", adjustment.kind)
+        if adjustment.percentage is not None:
+            _sub(node, "Percentuale", format_decimal(adjustment.percentage))
+        if adjustment.amount is not None:
+            _sub(node, "Importo", format_decimal(adjustment.amount))
 
 
-def invoice_to_xml(invoice: Invoice, progressivo_invio: str) -> bytes:
+def invoice_to_xml(invoice: Invoice, file_number: str) -> bytes:
     """UTF-8 encoded FatturaPA XML document for `invoice`."""
     root = ET.Element(f"{{{NAMESPACE}}}FatturaElettronica", versione="FPR12")
 
     header = _sub(root, "FatturaElettronicaHeader")
-    trasmissione = _sub(header, "DatiTrasmissione")
-    trasmittente = _sub(trasmissione, "IdTrasmittente")
-    _sub(trasmittente, "IdPaese", invoice.cedente.id_paese)
-    _sub(trasmittente, "IdCodice", invoice.cedente.partita_iva)
-    _sub(trasmissione, "ProgressivoInvio", progressivo_invio)
-    _sub(trasmissione, "FormatoTrasmissione", "FPR12")
-    _sub(trasmissione, "CodiceDestinatario", "0000000")
+    transmission = _sub(header, "DatiTrasmissione")
+    sender = _sub(transmission, "IdTrasmittente")
+    _sub(sender, "IdPaese", invoice.supplier.country_code)
+    _sub(sender, "IdCodice", invoice.supplier.vat_number)
+    _sub(transmission, "ProgressivoInvio", file_number)
+    _sub(transmission, "FormatoTrasmissione", "FPR12")
+    _sub(transmission, "CodiceDestinatario", "0000000")
     # RF19 = regime forfettario: such suppliers charge no VAT (Natura N2.2).
-    forfettario = all(line.natura == "N2.2" for line in invoice.lines)
-    _party(header, "CedentePrestatore", invoice.cedente, "RF19" if forfettario else "RF01")
-    _party(header, "CessionarioCommittente", invoice.cessionario, None)
+    flat_rate = all(line.exemption_code == "N2.2" for line in invoice.lines)
+    _party(header, "CedentePrestatore", invoice.supplier, "RF19" if flat_rate else "RF01")
+    _party(header, "CessionarioCommittente", invoice.customer, None)
 
     body = _sub(root, "FatturaElettronicaBody")
-    documento = _sub(_sub(body, "DatiGenerali"), "DatiGeneraliDocumento")
-    _sub(documento, "TipoDocumento", invoice.tipo_documento)
-    _sub(documento, "Divisa", invoice.divisa)
-    _sub(documento, "Data", invoice.data.isoformat())
-    _sub(documento, "Numero", invoice.numero)
-    if invoice.bollo_cents:
-        bollo = _sub(documento, "DatiBollo")
-        _sub(bollo, "BolloVirtuale", "SI")
-        _sub(bollo, "ImportoBollo", format_amount(invoice.bollo_cents))
-    for contribution in invoice.casse:
-        cassa = _sub(documento, "DatiCassaPrevidenziale")
-        _sub(cassa, "TipoCassa", contribution.tipo)
-        _sub(cassa, "AlCassa", format_decimal(contribution.aliquota))
-        _sub(cassa, "ImportoContributoCassa", format_amount(contribution.importo_cents))
-        _sub(cassa, "AliquotaIVA", format_decimal(contribution.aliquota_iva))
-        if contribution.natura:
-            _sub(cassa, "Natura", contribution.natura)
-    _adjustments(documento, invoice.sconti)
-    if invoice.importo_totale_cents is not None:
-        _sub(documento, "ImportoTotaleDocumento", format_amount(invoice.importo_totale_cents))
-    if invoice.arrotondamento_cents:
-        _sub(documento, "Arrotondamento", format_amount(invoice.arrotondamento_cents))
+    document = _sub(_sub(body, "DatiGenerali"), "DatiGeneraliDocumento")
+    _sub(document, "TipoDocumento", invoice.document_type)
+    _sub(document, "Divisa", invoice.currency)
+    _sub(document, "Data", invoice.issue_date.isoformat())
+    _sub(document, "Numero", invoice.number)
+    if invoice.stamp_duty_cents:
+        stamp_duty = _sub(document, "DatiBollo")
+        _sub(stamp_duty, "BolloVirtuale", "SI")
+        _sub(stamp_duty, "ImportoBollo", format_amount(invoice.stamp_duty_cents))
+    for contribution in invoice.pension_contributions:
+        fund = _sub(document, "DatiCassaPrevidenziale")
+        _sub(fund, "TipoCassa", contribution.kind)
+        _sub(fund, "AlCassa", format_decimal(contribution.rate))
+        _sub(fund, "ImportoContributoCassa", format_amount(contribution.amount_cents))
+        _sub(fund, "AliquotaIVA", format_decimal(contribution.vat_rate))
+        if contribution.exemption_code:
+            _sub(fund, "Natura", contribution.exemption_code)
+    _adjustments(document, invoice.adjustments)
+    if invoice.total_cents is not None:
+        _sub(document, "ImportoTotaleDocumento", format_amount(invoice.total_cents))
+    if invoice.rounding_cents:
+        _sub(document, "Arrotondamento", format_amount(invoice.rounding_cents))
 
-    beni = _sub(body, "DatiBeniServizi")
+    goods = _sub(body, "DatiBeniServizi")
     for line in invoice.lines:
-        dettaglio = _sub(beni, "DettaglioLinee")
-        _sub(dettaglio, "NumeroLinea", str(line.numero_linea))
-        _sub(dettaglio, "Descrizione", line.descrizione)
-        if line.quantita is not None:
-            _sub(dettaglio, "Quantita", format_decimal(line.quantita))
-        if line.unita_misura:
-            _sub(dettaglio, "UnitaMisura", line.unita_misura)
-        _sub(dettaglio, "PrezzoUnitario", format_decimal(line.prezzo_unitario))
-        _adjustments(dettaglio, line.sconti)
-        _sub(dettaglio, "PrezzoTotale", format_decimal(line.prezzo_totale))
-        _sub(dettaglio, "AliquotaIVA", format_decimal(line.aliquota_iva))
-        if line.natura:
-            _sub(dettaglio, "Natura", line.natura)
+        detail = _sub(goods, "DettaglioLinee")
+        _sub(detail, "NumeroLinea", str(line.line_number))
+        _sub(detail, "Descrizione", line.description)
+        if line.quantity is not None:
+            _sub(detail, "Quantita", format_decimal(line.quantity))
+        if line.unit:
+            _sub(detail, "UnitaMisura", line.unit)
+        _sub(detail, "PrezzoUnitario", format_decimal(line.unit_price))
+        _adjustments(detail, line.adjustments)
+        _sub(detail, "PrezzoTotale", format_decimal(line.total_price))
+        _sub(detail, "AliquotaIVA", format_decimal(line.vat_rate))
+        if line.exemption_code:
+            _sub(detail, "Natura", line.exemption_code)
     for summary in invoice.vat_summary:
-        riepilogo = _sub(beni, "DatiRiepilogo")
-        _sub(riepilogo, "AliquotaIVA", format_decimal(summary.aliquota_iva))
-        if summary.natura:
-            _sub(riepilogo, "Natura", summary.natura)
-        if summary.arrotondamento:
-            _sub(riepilogo, "Arrotondamento", format_decimal(summary.arrotondamento))
-        _sub(riepilogo, "ImponibileImporto", format_amount(summary.imponibile_cents))
-        _sub(riepilogo, "Imposta", format_amount(summary.imposta_cents))
-        if summary.esigibilita_iva:
-            _sub(riepilogo, "EsigibilitaIVA", summary.esigibilita_iva)
+        summary_node = _sub(goods, "DatiRiepilogo")
+        _sub(summary_node, "AliquotaIVA", format_decimal(summary.vat_rate))
+        if summary.exemption_code:
+            _sub(summary_node, "Natura", summary.exemption_code)
+        if summary.rounding:
+            _sub(summary_node, "Arrotondamento", format_decimal(summary.rounding))
+        _sub(summary_node, "ImponibileImporto", format_amount(summary.taxable_cents))
+        _sub(summary_node, "Imposta", format_amount(summary.vat_cents))
+        if summary.vat_payability:
+            _sub(summary_node, "EsigibilitaIVA", summary.vat_payability)
 
     if invoice.payments:
-        pagamento = _sub(body, "DatiPagamento")
-        _sub(pagamento, "CondizioniPagamento", "TP02")  # payment in full
+        payment_node = _sub(body, "DatiPagamento")
+        _sub(payment_node, "CondizioniPagamento", "TP02")  # payment in full
         for payment in invoice.payments:
-            dettaglio = _sub(pagamento, "DettaglioPagamento")
-            _sub(dettaglio, "ModalitaPagamento", payment.modalita)
-            if payment.data_scadenza is not None:
-                _sub(dettaglio, "DataScadenzaPagamento", payment.data_scadenza.isoformat())
-            if payment.importo_cents is not None:
-                _sub(dettaglio, "ImportoPagamento", format_amount(payment.importo_cents))
+            detail = _sub(payment_node, "DettaglioPagamento")
+            _sub(detail, "ModalitaPagamento", payment.method)
+            if payment.due_date is not None:
+                _sub(detail, "DataScadenzaPagamento", payment.due_date.isoformat())
+            if payment.amount_cents is not None:
+                _sub(detail, "ImportoPagamento", format_amount(payment.amount_cents))
             if payment.iban:
-                _sub(dettaglio, "IBAN", payment.iban)
+                _sub(detail, "IBAN", payment.iban)
 
     ET.indent(root)
     xml: bytes = ET.tostring(root, encoding="UTF-8", xml_declaration=True)

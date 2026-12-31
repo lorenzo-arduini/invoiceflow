@@ -11,13 +11,13 @@ from invoiceflow.model import Invoice
 def check_due_dates(invoice: Invoice) -> list[Finding]:
     findings = []
     for number, payment in enumerate(invoice.payments, start=1):
-        if payment.data_scadenza is not None and payment.data_scadenza < invoice.data:
+        if payment.due_date is not None and payment.due_date < invoice.issue_date:
             findings.append(
                 Finding(
                     "due_date_before_issue",
                     f"DettaglioPagamento[{number}]/DataScadenzaPagamento",
-                    f"payment due on {payment.data_scadenza.isoformat()}, before the invoice "
-                    f"date {invoice.data.isoformat()}",
+                    f"payment due on {payment.due_date.isoformat()}, before the invoice "
+                    f"date {invoice.issue_date.isoformat()}",
                 )
             )
     return findings

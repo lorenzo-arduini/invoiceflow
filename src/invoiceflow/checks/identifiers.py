@@ -22,7 +22,7 @@ _IBAN = re.compile(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}")
 _IBAN_LENGTH = {"IT": 27}  # countries with a known length; add more when needed
 
 
-def partita_iva_is_valid(code: str) -> bool:
+def italian_vat_is_valid(code: str) -> bool:
     if not re.fullmatch(r"[0-9]{11}", code):
         return False
     total = 0
@@ -49,15 +49,15 @@ def iban_is_valid(iban: str) -> bool:
 def check_vat_numbers(invoice: Invoice) -> list[Finding]:
     findings = []
     for party, code, element in (
-        (invoice.cedente, "supplier_vat_number", "CedentePrestatore"),
-        (invoice.cessionario, "customer_vat_number", "CessionarioCommittente"),
+        (invoice.supplier, "supplier_vat_number", "CedentePrestatore"),
+        (invoice.customer, "customer_vat_number", "CessionarioCommittente"),
     ):
-        if _italian_vat(party) and not partita_iva_is_valid(party.partita_iva):
+        if _italian_vat(party) and not italian_vat_is_valid(party.vat_number):
             findings.append(
                 Finding(
                     code,
                     f"{element}/DatiAnagrafici/IdFiscaleIVA/IdCodice",
-                    f"partita IVA {party.partita_iva!r} has a wrong check digit or format",
+                    f"partita IVA {party.vat_number!r} has a wrong check digit or format",
                 )
             )
     return findings
@@ -78,4 +78,4 @@ def check_ibans(invoice: Invoice) -> list[Finding]:
 
 
 def _italian_vat(party: Party) -> bool:
-    return party.id_paese == "IT" and party.partita_iva != ""
+    return party.country_code == "IT" and party.vat_number != ""

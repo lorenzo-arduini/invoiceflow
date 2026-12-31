@@ -19,7 +19,7 @@ from invoiceflow.checks.identifiers import (
     check_ibans,
     check_vat_numbers,
     iban_is_valid,
-    partita_iva_is_valid,
+    italian_vat_is_valid,
 )
 from invoiceflow.model import Invoice
 
@@ -45,5 +45,5 @@ __all__ = [
     "Finding",
     "check_invoice",
     "iban_is_valid",
-    "partita_iva_is_valid",
+    "italian_vat_is_valid",
 ]

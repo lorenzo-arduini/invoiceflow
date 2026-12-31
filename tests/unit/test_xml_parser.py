@@ -16,44 +16,44 @@ def sample_bytes() -> bytes:
 
 def test_reads_the_sample_invoice() -> None:
     [invoice] = parse_invoices(sample_bytes())
-    assert invoice.tipo_documento == "TD01"
-    assert invoice.divisa == "EUR"
-    assert invoice.data == date(2026, 10, 15)
-    assert invoice.numero == "2026/123"
-    assert invoice.importo_totale_cents == 12852
+    assert invoice.document_type == "TD01"
+    assert invoice.currency == "EUR"
+    assert invoice.issue_date == date(2026, 10, 15)
+    assert invoice.number == "2026/123"
+    assert invoice.total_cents == 12852
 
 
-def test_reads_cedente_and_cessionario() -> None:
+def test_reads_supplier_and_customer() -> None:
     [invoice] = parse_invoices(sample_bytes())
-    cedente, cessionario = invoice.cedente, invoice.cessionario
-    assert cedente.denominazione == "Alfa Forniture S.r.l."
-    assert (cedente.id_paese, cedente.partita_iva) == ("IT", "01234567897")
-    assert cedente.indirizzo == "Via Roma 1"  # NumeroCivico appended
-    assert cedente.provincia == "MI"
-    assert (cessionario.nome, cessionario.cognome) == ("Giulia", "Bianchi")  # a person
-    assert cessionario.denominazione == ""
-    assert cessionario.partita_iva == ""  # a private customer has no partita IVA
-    assert cessionario.codice_fiscale == "BNCGLI85M41L219Q"
+    supplier, customer = invoice.supplier, invoice.customer
+    assert supplier.company_name == "Alfa Forniture S.r.l."
+    assert (supplier.country_code, supplier.vat_number) == ("IT", "01234567897")
+    assert supplier.address == "Via Roma 1"  # NumeroCivico appended
+    assert supplier.province == "MI"
+    assert (customer.first_name, customer.last_name) == ("Giulia", "Bianchi")  # a person
+    assert customer.company_name == ""
+    assert customer.vat_number == ""  # a private customer has no partita IVA
+    assert customer.tax_code == "BNCGLI85M41L219Q"
 
 
 def test_reads_lines_vat_summary_and_payments() -> None:
     [invoice] = parse_invoices(sample_bytes())
     first, second = invoice.lines
-    assert (first.numero_linea, first.quantita, first.prezzo_unitario) == (
+    assert (first.line_number, first.quantity, first.unit_price) == (
         1,
         Decimal("20.00"),
         Decimal("4.50"),
     )
-    assert (first.prezzo_totale, first.aliquota_iva) == (Decimal("90.00"), Decimal("22.00"))
-    assert second.descrizione == "Manuale di contabilità"  # accented letters survive
-    summaries = [(s.aliquota_iva, s.imponibile_cents, s.imposta_cents) for s in invoice.vat_summary]
+    assert (first.total_price, first.vat_rate) == (Decimal("90.00"), Decimal("22.00"))
+    assert second.description == "Manuale di contabilità"  # accented letters survive
+    summaries = [(s.vat_rate, s.taxable_cents, s.vat_cents) for s in invoice.vat_summary]
     assert summaries == [(Decimal("22.00"), 9000, 1980), (Decimal("4.00"), 1800, 72)]
-    assert invoice.vat_summary[0].esigibilita_iva == "I"
-    assert [(p.importo_cents, p.data_scadenza) for p in invoice.payments] == [
+    assert invoice.vat_summary[0].vat_payability == "I"
+    assert [(p.amount_cents, p.due_date) for p in invoice.payments] == [
         (6426, date(2026, 11, 15)),
         (6426, date(2026, 12, 15)),
     ]
-    assert invoice.payments[0].modalita == "MP05"
+    assert invoice.payments[0].method == "MP05"
     assert invoice.payments[0].iban == "IT60X0542811101000000123456"
 
 
@@ -64,7 +64,7 @@ def test_line_totals_keep_all_their_decimals() -> None:
         b"<PrezzoTotale>90.00</PrezzoTotale>", b"<PrezzoTotale>0.33333333</PrezzoTotale>"
     )
     [invoice] = parse_invoices(xml)
-    assert invoice.lines[0].prezzo_totale == Decimal("0.33333333")
+    assert invoice.lines[0].total_price == Decimal("0.33333333")
 
 
 def test_source_is_recorded() -> None:
@@ -78,25 +78,25 @@ def test_a_file_with_two_bodies_holds_two_invoices() -> None:
     end = text.index("</FatturaElettronicaBody>") + len("</FatturaElettronicaBody>")
     second = text[start:end].replace("2026/123", "2026/124")
     invoices = parse_invoices((text[:end] + second + text[end:]).encode("utf-8"))
-    assert [invoice.numero for invoice in invoices] == ["2026/123", "2026/124"]
-    assert invoices[0].cedente == invoices[1].cedente
+    assert [invoice.number for invoice in invoices] == ["2026/123", "2026/124"]
+    assert invoices[0].supplier == invoices[1].supplier
 
 
 def test_any_namespace_prefix_works() -> None:
     renamed = sample_bytes().replace(b"p:FatturaElettronica", b"ns2:FatturaElettronica")
     renamed = renamed.replace(b"xmlns:p=", b"xmlns:ns2=")
-    assert parse_invoices(renamed)[0].numero == "2026/123"
+    assert parse_invoices(renamed)[0].number == "2026/123"
 
 
 def test_windows_1252_files_are_read() -> None:
     text = sample_bytes().decode("utf-8").replace('encoding="UTF-8"', 'encoding="windows-1252"')
     [invoice] = parse_invoices(text.encode("cp1252"))
-    assert invoice.lines[1].descrizione == "Manuale di contabilità"
+    assert invoice.lines[1].description == "Manuale di contabilità"
 
 
 def test_optional_total_may_be_missing() -> None:
     xml = sample_bytes().replace(b"<ImportoTotaleDocumento>128.52</ImportoTotaleDocumento>", b"")
-    assert parse_invoices(xml)[0].importo_totale_cents is None
+    assert parse_invoices(xml)[0].total_cents is None
 
 
 @pytest.mark.parametrize(
@@ -140,8 +140,8 @@ def test_withholding_taxes_are_added_up() -> None:
         b"<ImportoTotaleDocumento>",
         block % b"20.00" + block % b"1.60" + b"<ImportoTotaleDocumento>",
     )
-    assert parse_invoices(xml)[0].ritenuta_cents == 2160
-    assert parse_invoices(SAMPLE.read_bytes())[0].ritenuta_cents == 0
+    assert parse_invoices(xml)[0].withholding_cents == 2160
+    assert parse_invoices(SAMPLE.read_bytes())[0].withholding_cents == 0
 
 
 def with_document_data(block: bytes) -> bytes:
@@ -152,10 +152,10 @@ def with_document_data(block: bytes) -> bytes:
 
 def test_stamp_duty_amount_may_be_left_out() -> None:
     virtual = b"<DatiBollo><BolloVirtuale>SI</BolloVirtuale>%s</DatiBollo>"
-    assert parse_invoices(sample_bytes())[0].bollo_cents == 0
-    assert parse_invoices(with_document_data(virtual % b""))[0].bollo_cents == 200
+    assert parse_invoices(sample_bytes())[0].stamp_duty_cents == 0
+    assert parse_invoices(with_document_data(virtual % b""))[0].stamp_duty_cents == 200
     amount = virtual % b"<ImportoBollo>16.00</ImportoBollo>"
-    assert parse_invoices(with_document_data(amount))[0].bollo_cents == 1600
+    assert parse_invoices(with_document_data(amount))[0].stamp_duty_cents == 1600
 
 
 def test_reads_pension_contributions() -> None:
@@ -165,13 +165,13 @@ def test_reads_pension_contributions() -> None:
         b"<Natura>N2.2</Natura></DatiCassaPrevidenziale>"
     )
     [invoice] = parse_invoices(with_document_data(block))
-    assert invoice.casse == (
+    assert invoice.pension_contributions == (
         PensionContribution(
-            tipo="TC01",
-            aliquota=Decimal(4),
-            importo_cents=360,
-            aliquota_iva=Decimal(0),
-            natura="N2.2",
+            kind="TC01",
+            rate=Decimal(4),
+            amount_cents=360,
+            vat_rate=Decimal(0),
+            exemption_code="N2.2",
         ),
     )
 
@@ -188,11 +188,11 @@ def test_reads_discounts_of_the_document_and_of_a_line() -> None:
         b"<PrezzoTotale>90.00", discount + surcharge + b"<PrezzoTotale>90.00"
     )
     [invoice] = parse_invoices(xml)
-    ten_percent = Adjustment(tipo="SC", percentuale=Decimal(10))
-    extra = Adjustment(tipo="MG", importo=Decimal("0.12345678"))
-    assert invoice.sconti == (extra,)  # the discounts of the lines are not mixed in
-    assert invoice.lines[0].sconti == (ten_percent, extra)
-    assert invoice.lines[1].sconti == ()
+    ten_percent = Adjustment(kind="SC", percentage=Decimal(10))
+    extra = Adjustment(kind="MG", amount=Decimal("0.12345678"))
+    assert invoice.adjustments == (extra,)  # the discounts of the lines are not mixed in
+    assert invoice.lines[0].adjustments == (ten_percent, extra)
+    assert invoice.lines[1].adjustments == ()
 
 
 def test_reads_both_kinds_of_rounding() -> None:
@@ -205,6 +205,6 @@ def test_reads_both_kinds_of_rounding() -> None:
         b"<Arrotondamento>0.00333333</Arrotondamento><ImponibileImporto>90.00",
     )
     [invoice] = parse_invoices(xml)
-    assert invoice.arrotondamento_cents == -52
-    assert invoice.vat_summary[0].arrotondamento == Decimal("0.00333333")
-    assert invoice.vat_summary[1].arrotondamento == 0
+    assert invoice.rounding_cents == -52
+    assert invoice.vat_summary[0].rounding == Decimal("0.00333333")
+    assert invoice.vat_summary[1].rounding == 0

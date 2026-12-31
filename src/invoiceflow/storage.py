@@ -1,6 +1,6 @@
 """SQLite archive of imported invoices.
 
-Columns are named like the fields of invoiceflow.model (and so like the FatturaPA elements).
+Columns are named like the fields of invoiceflow.model.
 Amounts are stored as integer cents; quantities, unit prices, line totals, discounts, the
 rounding of a VAT summary (up to 8 decimals) and rates as text, so that a Decimal goes in and
 comes out exactly.
@@ -21,78 +21,79 @@ from pathlib import Path
 
 from invoiceflow.checks.finding import Finding
 from invoiceflow.model import Adjustment, Invoice, Party
+from invoiceflow.upgrade import upgrade
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS cedenti (
+CREATE TABLE IF NOT EXISTS suppliers (
     id INTEGER PRIMARY KEY,
-    id_paese TEXT NOT NULL,
-    partita_iva TEXT NOT NULL,
-    nome TEXT NOT NULL,
-    codice_fiscale TEXT NOT NULL,
-    UNIQUE (id_paese, partita_iva)
+    country_code TEXT NOT NULL,
+    vat_number TEXT NOT NULL,
+    name TEXT NOT NULL,
+    tax_code TEXT NOT NULL,
+    UNIQUE (country_code, vat_number)
 );
 CREATE TABLE IF NOT EXISTS invoices (
     id INTEGER PRIMARY KEY,
-    cedente_id INTEGER NOT NULL REFERENCES cedenti (id),
-    tipo_documento TEXT NOT NULL,
-    numero TEXT NOT NULL,
-    data TEXT NOT NULL,
-    divisa TEXT NOT NULL,
-    importo_totale_cents INTEGER,
-    cessionario_nome TEXT NOT NULL,
-    cessionario_partita_iva TEXT NOT NULL,
-    cessionario_codice_fiscale TEXT NOT NULL,
+    supplier_id INTEGER NOT NULL REFERENCES suppliers (id),
+    document_type TEXT NOT NULL,
+    number TEXT NOT NULL,
+    issue_date TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    total_cents INTEGER,
+    customer_name TEXT NOT NULL,
+    customer_vat_number TEXT NOT NULL,
+    customer_tax_code TEXT NOT NULL,
     source_path TEXT NOT NULL,
     source_sha256 TEXT NOT NULL,
     position_in_file INTEGER NOT NULL,
-    bollo_cents INTEGER,
-    arrotondamento_cents INTEGER,
+    stamp_duty_cents INTEGER,
+    rounding_cents INTEGER,
     UNIQUE (source_sha256, position_in_file)
 );
 CREATE TABLE IF NOT EXISTS lines (
     invoice_id INTEGER NOT NULL REFERENCES invoices (id),
-    numero_linea INTEGER NOT NULL,
-    descrizione TEXT NOT NULL,
-    quantita TEXT,
-    unita_misura TEXT NOT NULL,
-    prezzo_unitario TEXT NOT NULL,
-    prezzo_totale TEXT NOT NULL,
-    aliquota_iva TEXT NOT NULL,
-    natura TEXT NOT NULL
+    line_number INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    quantity TEXT,
+    unit TEXT NOT NULL,
+    unit_price TEXT NOT NULL,
+    total_price TEXT NOT NULL,
+    vat_rate TEXT NOT NULL,
+    exemption_code TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS vat_summary (
     invoice_id INTEGER NOT NULL REFERENCES invoices (id),
-    aliquota_iva TEXT NOT NULL,
-    imponibile_cents INTEGER NOT NULL,
-    imposta_cents INTEGER NOT NULL,
-    esigibilita_iva TEXT NOT NULL,
-    natura TEXT NOT NULL,
-    arrotondamento TEXT
+    vat_rate TEXT NOT NULL,
+    taxable_cents INTEGER NOT NULL,
+    vat_cents INTEGER NOT NULL,
+    vat_payability TEXT NOT NULL,
+    exemption_code TEXT NOT NULL,
+    rounding TEXT
 );
 CREATE TABLE IF NOT EXISTS adjustments (
     invoice_id INTEGER NOT NULL REFERENCES invoices (id),
     line_position INTEGER, -- 0 = first line of the invoice; NULL = on the whole document
-    tipo TEXT NOT NULL,
-    percentuale TEXT,
-    importo TEXT
+    kind TEXT NOT NULL,
+    percentage TEXT,
+    amount TEXT
 );
 CREATE TABLE IF NOT EXISTS pension_contributions (
     invoice_id INTEGER NOT NULL REFERENCES invoices (id),
-    tipo TEXT NOT NULL,
-    aliquota TEXT NOT NULL,
-    importo_cents INTEGER NOT NULL,
-    aliquota_iva TEXT NOT NULL,
-    natura TEXT NOT NULL
+    kind TEXT NOT NULL,
+    rate TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    vat_rate TEXT NOT NULL,
+    exemption_code TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS payments (
     invoice_id INTEGER NOT NULL REFERENCES invoices (id),
-    modalita TEXT NOT NULL,
-    data_scadenza TEXT,
-    importo_cents INTEGER,
+    method TEXT NOT NULL,
+    due_date TEXT,
+    amount_cents INTEGER,
     iban TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS supplier_categories (
-    cedente_id INTEGER PRIMARY KEY REFERENCES cedenti (id),
+    supplier_id INTEGER PRIMARY KEY REFERENCES suppliers (id),
     category TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS findings (
@@ -102,24 +103,15 @@ CREATE TABLE IF NOT EXISTS findings (
     message TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS findings_by_invoice ON findings (invoice_id);
-CREATE INDEX IF NOT EXISTS invoices_by_cedente ON invoices (cedente_id, importo_totale_cents);
+CREATE INDEX IF NOT EXISTS invoices_by_supplier ON invoices (supplier_id, total_cents);
 CREATE INDEX IF NOT EXISTS adjustments_by_invoice ON adjustments (invoice_id);
 CREATE INDEX IF NOT EXISTS pension_contributions_by_invoice ON pension_contributions (invoice_id);
 """
 
-# Columns that archives made before 2027 do not have: (table, column, type).
-ADDED_COLUMNS = (
-    ("invoices", "bollo_cents", "INTEGER"),
-    ("invoices", "arrotondamento_cents", "INTEGER"),
-    ("vat_summary", "arrotondamento", "TEXT"),
-)
-
-
 # SQL for the total of invoice "i". ImportoTotaleDocumento is optional: when it is missing,
 # the total is rebuilt from the VAT summaries (taxable amount + VAT).
 INVOICE_TOTAL_CENTS = (
-    "COALESCE(i.importo_totale_cents,"
-    " (SELECT SUM(v.imponibile_cents + v.imposta_cents)"
+    "COALESCE(i.total_cents, (SELECT SUM(v.taxable_cents + v.vat_cents)"
     " FROM vat_summary v WHERE v.invoice_id = i.id), 0)"
 )
 
@@ -129,23 +121,14 @@ def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path)
     connection.execute("PRAGMA foreign_keys = ON")
+    upgrade(connection)  # an archive made by an older version
     connection.executescript(SCHEMA)
-    _add_missing_columns(connection)
     return connection
 
 
-def _add_missing_columns(connection: sqlite3.Connection) -> None:
-    """Let an older archive work with this version. The invoices already in it get NULL in the
-    new columns: nobody recorded those amounts, which is not the same as their being zero."""
-    for table, column, kind in ADDED_COLUMNS:
-        existing = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
-        if column not in existing:
-            connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
-
-
 def display_name(party: Party) -> str:
-    """Denominazione for a company, "Nome Cognome" for a person."""
-    return party.denominazione or f"{party.nome} {party.cognome}".strip()
+    """The company name, or first and last name for a person."""
+    return party.company_name or f"{party.first_name} {party.last_name}".strip()
 
 
 def save_invoice(
@@ -164,29 +147,28 @@ def save_invoice(
         ).fetchone()
         if already:
             return False
-        cedente_id = _cedente_id(connection, invoice.cedente)
-        cessionario = invoice.cessionario
+        supplier_id = _supplier_id(connection, invoice.supplier)
+        customer = invoice.customer
         cursor = connection.execute(
-            "INSERT INTO invoices (cedente_id, tipo_documento, numero, data, divisa,"
-            " importo_totale_cents, cessionario_nome, cessionario_partita_iva,"
-            " cessionario_codice_fiscale, source_path, source_sha256, position_in_file,"
-            " bollo_cents, arrotondamento_cents)"
+            "INSERT INTO invoices (supplier_id, document_type, number, issue_date, currency,"
+            " total_cents, customer_name, customer_vat_number, customer_tax_code, source_path,"
+            " source_sha256, position_in_file, stamp_duty_cents, rounding_cents)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                cedente_id,
-                invoice.tipo_documento,
-                invoice.numero,
-                invoice.data.isoformat(),
-                invoice.divisa,
-                invoice.importo_totale_cents,
-                display_name(cessionario),
-                cessionario.partita_iva,
-                cessionario.codice_fiscale,
+                supplier_id,
+                invoice.document_type,
+                invoice.number,
+                invoice.issue_date.isoformat(),
+                invoice.currency,
+                invoice.total_cents,
+                display_name(customer),
+                customer.vat_number,
+                customer.tax_code,
                 invoice.source_path,
                 invoice.source_sha256,
                 position_in_file,
-                invoice.bollo_cents,
-                invoice.arrotondamento_cents,
+                invoice.stamp_duty_cents,
+                invoice.rounding_cents,
             ),
         )
         invoice_id = cursor.lastrowid
@@ -195,30 +177,30 @@ def save_invoice(
             [
                 (
                     invoice_id,
-                    line.numero_linea,
-                    line.descrizione,
-                    None if line.quantita is None else str(line.quantita),
-                    line.unita_misura,
-                    str(line.prezzo_unitario),
-                    str(line.prezzo_totale),
-                    str(line.aliquota_iva),
-                    line.natura,
+                    line.line_number,
+                    line.description,
+                    None if line.quantity is None else str(line.quantity),
+                    line.unit,
+                    str(line.unit_price),
+                    str(line.total_price),
+                    str(line.vat_rate),
+                    line.exemption_code,
                 )
                 for line in invoice.lines
             ],
         )
-        adjustments: list[tuple[int | None, Adjustment]] = [(None, a) for a in invoice.sconti]
+        adjustments: list[tuple[int | None, Adjustment]] = [(None, a) for a in invoice.adjustments]
         for position, line in enumerate(invoice.lines):
-            adjustments += [(position, a) for a in line.sconti]
+            adjustments += [(position, a) for a in line.adjustments]
         connection.executemany(
             "INSERT INTO adjustments VALUES (?, ?, ?, ?, ?)",
             [
                 (
                     invoice_id,
                     line_position,
-                    a.tipo,
-                    None if a.percentuale is None else str(a.percentuale),
-                    None if a.importo is None else str(a.importo),
+                    a.kind,
+                    None if a.percentage is None else str(a.percentage),
+                    None if a.amount is None else str(a.amount),
                 )
                 for line_position, a in adjustments
             ],
@@ -228,13 +210,13 @@ def save_invoice(
             [
                 (
                     invoice_id,
-                    c.tipo,
-                    str(c.aliquota),
-                    c.importo_cents,
-                    str(c.aliquota_iva),
-                    c.natura,
+                    c.kind,
+                    str(c.rate),
+                    c.amount_cents,
+                    str(c.vat_rate),
+                    c.exemption_code,
                 )
-                for c in invoice.casse
+                for c in invoice.pension_contributions
             ],
         )
         connection.executemany(
@@ -242,12 +224,12 @@ def save_invoice(
             [
                 (
                     invoice_id,
-                    str(s.aliquota_iva),
-                    s.imponibile_cents,
-                    s.imposta_cents,
-                    s.esigibilita_iva,
-                    s.natura,
-                    str(s.arrotondamento),
+                    str(s.vat_rate),
+                    s.taxable_cents,
+                    s.vat_cents,
+                    s.vat_payability,
+                    s.exemption_code,
+                    str(s.rounding),
                 )
                 for s in invoice.vat_summary
             ],
@@ -257,9 +239,9 @@ def save_invoice(
             [
                 (
                     invoice_id,
-                    p.modalita,
-                    None if p.data_scadenza is None else p.data_scadenza.isoformat(),
-                    p.importo_cents,
+                    p.method,
+                    None if p.due_date is None else p.due_date.isoformat(),
+                    p.amount_cents,
                     p.iban,
                 )
                 for p in invoice.payments
@@ -278,8 +260,8 @@ class InvoiceProblems:
 
     invoice_id: int
     supplier: str
-    numero: str
-    data: str  # ISO date
+    number: str
+    issue_date: str  # ISO date
     source_path: str
     findings: tuple[Finding, ...]
 
@@ -287,14 +269,14 @@ class InvoiceProblems:
 def load_problems(connection: sqlite3.Connection) -> list[InvoiceProblems]:
     """Every archived invoice with at least one finding, oldest first."""
     rows = connection.execute(
-        "SELECT i.id, c.nome, i.numero, i.data, i.source_path, f.rule, f.field, f.message"
+        "SELECT i.id, s.name, i.number, i.issue_date, i.source_path, f.rule, f.field, f.message"
         " FROM findings f JOIN invoices i ON i.id = f.invoice_id"
-        " JOIN cedenti c ON c.id = i.cedente_id"
-        " ORDER BY i.data, i.id, f.rowid"
+        " JOIN suppliers s ON s.id = i.supplier_id"
+        " ORDER BY i.issue_date, i.id, f.rowid"
     ).fetchall()
     grouped: dict[int, tuple[tuple[str, str, str, str], list[Finding]]] = {}
-    for invoice_id, supplier, numero, data, source, rule, field, message in rows:
-        _, findings = grouped.setdefault(invoice_id, ((supplier, numero, data, source), []))
+    for invoice_id, supplier, number, issue_date, source, rule, field, message in rows:
+        _, findings = grouped.setdefault(invoice_id, ((supplier, number, issue_date, source), []))
         findings.append(Finding(rule, field, message))
     return [
         InvoiceProblems(invoice_id, *about, tuple(findings))
@@ -302,41 +284,41 @@ def load_problems(connection: sqlite3.Connection) -> list[InvoiceProblems]:
     ]
 
 
-def set_category(connection: sqlite3.Connection, partita_iva: str, category: str) -> bool:
+def set_category(connection: sqlite3.Connection, vat_number: str, category: str) -> bool:
     """Give a spending category (e.g. "software") to a known supplier.
     Returns False if no supplier has that VAT number."""
     with connection:
         cursor = connection.execute(
-            "INSERT OR REPLACE INTO supplier_categories (cedente_id, category)"
-            " SELECT id, ? FROM cedenti WHERE partita_iva = ?",
-            (category.strip(), partita_iva.strip()),
+            "INSERT OR REPLACE INTO supplier_categories (supplier_id, category)"
+            " SELECT id, ? FROM suppliers WHERE vat_number = ?",
+            (category.strip(), vat_number.strip()),
         )
     return cursor.rowcount > 0
 
 
-def remove_category(connection: sqlite3.Connection, partita_iva: str) -> bool:
+def remove_category(connection: sqlite3.Connection, vat_number: str) -> bool:
     """Take the category away from a supplier, e.g. after a typing mistake.
     Returns False if that supplier had no category."""
     with connection:
         cursor = connection.execute(
             "DELETE FROM supplier_categories"
-            " WHERE cedente_id IN (SELECT id FROM cedenti WHERE partita_iva = ?)",
-            (partita_iva.strip(),),
+            " WHERE supplier_id IN (SELECT id FROM suppliers WHERE vat_number = ?)",
+            (vat_number.strip(),),
         )
     return cursor.rowcount > 0
 
 
-def _cedente_id(connection: sqlite3.Connection, cedente: Party) -> int:
+def _supplier_id(connection: sqlite3.Connection, supplier: Party) -> int:
     """The supplier is identified by its VAT number; the first name seen is kept."""
-    if not cedente.id_paese or not cedente.partita_iva:
-        raise ValueError(f"supplier {display_name(cedente)!r} has no VAT number")
-    key = (cedente.id_paese, cedente.partita_iva)
+    if not supplier.country_code or not supplier.vat_number:
+        raise ValueError(f"supplier {display_name(supplier)!r} has no VAT number")
+    key = (supplier.country_code, supplier.vat_number)
     connection.execute(
-        "INSERT OR IGNORE INTO cedenti (id_paese, partita_iva, nome, codice_fiscale)"
+        "INSERT OR IGNORE INTO suppliers (country_code, vat_number, name, tax_code)"
         " VALUES (?, ?, ?, ?)",
-        (*key, display_name(cedente), cedente.codice_fiscale),
+        (*key, display_name(supplier), supplier.tax_code),
     )
     row = connection.execute(
-        "SELECT id FROM cedenti WHERE id_paese = ? AND partita_iva = ?", key
+        "SELECT id FROM suppliers WHERE country_code = ? AND vat_number = ?", key
     ).fetchone()
     return int(row[0])

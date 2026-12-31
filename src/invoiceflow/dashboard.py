@@ -90,8 +90,11 @@ def show(connection: sqlite3.Connection) -> None:
     ids = [row[0] for row in connection.execute("SELECT id FROM invoices")]
     summaries = reports.invoice_summaries(connection, set(ids))
     names = {
-        invoice_id: f"{s.supplier} · invoice {s.numero} · {s.data} · {display.euros(s.total_cents)}"
-        for invoice_id, s in sorted(summaries.items(), key=lambda item: item[1].data, reverse=True)
+        invoice_id: f"{s.supplier} · invoice {s.number} · {s.issue_date}"
+        f" · {display.euros(s.total_cents)}"
+        for invoice_id, s in sorted(
+            summaries.items(), key=lambda item: item[1].issue_date, reverse=True
+        )
     }
 
     def outcome(invoice_id: int) -> None:
@@ -154,7 +157,7 @@ def show_outcome(
     """What was found in one invoice, in one coloured box per kind of problem."""
     if original is not None:
         st.warning(
-            f"**{name}** is a duplicate of invoice {original.numero} already in the archive"
+            f"**{name}** is a duplicate of invoice {original.number} already in the archive"
             f" (file {Path(original.source_path).name}).",
             icon=":material/content_copy:",
         )
@@ -198,7 +201,7 @@ def coming_due(connection: sqlite3.Connection, extra_copies: set[int]) -> None:
     st.write(f"{len(due)} payments, {display.euros(sum(p.amount_cents for p in due))}")
     st.dataframe(
         [
-            {"due": p.due, "supplier": p.supplier, "invoice": p.numero,
+            {"due": p.due, "supplier": p.supplier, "invoice": p.number,
              "amount": display.euros(p.amount_cents), "IBAN": p.iban}
             for p in due
         ],
@@ -212,7 +215,7 @@ def failed_checks(problems: list[storage.InvoiceProblems]) -> None:
         return
     st.caption("Counted in the spend: check these amounts with the supplier.")
     rows = [
-        {"date": problem.data, "supplier": problem.supplier, "invoice": problem.numero,
+        {"date": problem.issue_date, "supplier": problem.supplier, "invoice": problem.number,
          "check": finding.code, "problem": finding.message}
         for problem in problems
         for finding in problem.findings
@@ -247,7 +250,7 @@ def invoice_details(
     st.subheader("Lines")
     st.dataframe(display.line_rows(detail.lines), hide_index=True)
     other_amounts = display.other_amount_rows(detail)
-    if detail.bollo_cents is None:  # not recorded
+    if detail.stamp_duty_cents is None:  # not recorded
         st.caption(
             "This invoice was imported before discounts, pension contributions, stamp duty and"
             " rounding were stored, so they are not shown."
@@ -273,16 +276,16 @@ def duplicates_page(duplicates: list[list[ArchivedInvoice]]) -> None:
         " the number is written differently. Only the first copy counts in the totals.",
         icon=":material/content_copy:",
     )
-    for group in sorted(duplicates, key=lambda g: g[0].data):
+    for group in sorted(duplicates, key=lambda g: g[0].issue_date):
         first = group[0]
-        label = (f"{first.data} · {first.supplier_name} · invoice {first.numero}"
+        label = (f"{first.issue_date} · {first.supplier_name} · invoice {first.number}"
                  f" · {len(group)} copies")
         with st.expander(label, icon=":material/content_copy:"):
             st.dataframe(
                 [
                     {
                         "copy": "original (counted)" if n == 0 else "extra copy (not counted)",
-                        "number as written": invoice.numero,
+                        "number as written": invoice.number,
                         "total": "—" if invoice.total_cents is None
                         else display.euros(invoice.total_cents),
                         "file": Path(invoice.source_path).name,
@@ -298,7 +301,7 @@ def categories(connection: sqlite3.Connection, extra_copies: set[int]) -> None:
     if not suppliers:
         st.write("No suppliers yet.")
         return
-    by_vat = {supplier.partita_iva: supplier for supplier in suppliers}
+    by_vat = {supplier.vat_number: supplier for supplier in suppliers}
 
     st.header("All suppliers")
     missing = sum(not supplier.category for supplier in suppliers)
@@ -306,7 +309,7 @@ def categories(connection: sqlite3.Connection, extra_copies: set[int]) -> None:
         st.caption(f"{missing} of {len(suppliers)} suppliers have no category yet.")
     st.dataframe(
         [
-            {"supplier": s.name, "VAT number": s.partita_iva, "category": s.category or "—",
+            {"supplier": s.name, "VAT number": s.vat_number, "category": s.category or "—",
              "invoices": s.invoices, "spend": display.euros(s.spend_cents)}
             for s in sorted(suppliers, key=lambda s: s.spend_cents, reverse=True)
         ],
@@ -323,7 +326,7 @@ def categories(connection: sqlite3.Connection, extra_copies: set[int]) -> None:
         st.rerun()
 
     st.header("Remove a category")
-    with_category = [s.partita_iva for s in suppliers if s.category]
+    with_category = [s.vat_number for s in suppliers if s.category]
     if not with_category:
         st.caption("No supplier has a category yet.")
         return

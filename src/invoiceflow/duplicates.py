@@ -26,10 +26,10 @@ _PREFIX = re.compile(r"^(N|NR|NUM)\s*[.°:]\s*")  # "N. ", "Nr.", "N°"
 _PARTS = re.compile(r"[A-Z]+|[0-9]+")  # runs of letters or of digits
 
 
-def normalize_number(numero: str) -> str:
+def normalize_number(number: str) -> str:
     """The invoice number reduced to what matters: letters upper case, no "N." prefix,
     no separators, no leading zeros.  "n. 2026 / 007" -> "2026/7", "ft00012" -> "FT/12"."""
-    text = _PREFIX.sub("", numero.strip().upper())
+    text = _PREFIX.sub("", number.strip().upper())
     parts = [(part.lstrip("0") or "0") if part.isdigit() else part for part in _PARTS.findall(text)]
     return "/".join(parts)
 
@@ -39,19 +39,19 @@ class ArchivedInvoice:
     """The few fields of an archived invoice needed to spot duplicates and show them."""
 
     id: int
-    supplier_vat: str  # id_paese + partita_iva, e.g. "IT01234567897"
+    supplier_vat: str  # country_code + vat_number, e.g. "IT01234567897"
     supplier_name: str
-    numero: str
-    data: str  # ISO date, YYYY-MM-DD
+    number: str
+    issue_date: str  # ISO date, YYYY-MM-DD
     total_cents: int | None
     source_path: str
 
 
 def load_invoices(connection: sqlite3.Connection) -> list[ArchivedInvoice]:
     rows = connection.execute(
-        "SELECT i.id, c.id_paese || c.partita_iva, c.nome, i.numero, i.data,"
-        " i.importo_totale_cents, i.source_path"
-        " FROM invoices i JOIN cedenti c ON c.id = i.cedente_id ORDER BY i.id"
+        "SELECT i.id, s.country_code || s.vat_number, s.name, i.number, i.issue_date,"
+        " i.total_cents, i.source_path"
+        " FROM invoices i JOIN suppliers s ON s.id = i.supplier_id ORDER BY i.id"
     ).fetchall()
     return [ArchivedInvoice(*row) for row in rows]
 
@@ -61,7 +61,7 @@ def find_duplicates(invoices: list[ArchivedInvoice]) -> list[list[ArchivedInvoic
     the oldest in the list (the original), the others are re-uploads."""
     groups: dict[tuple[str, str, str], list[ArchivedInvoice]] = {}
     for invoice in invoices:
-        key = (invoice.supplier_vat, invoice.data, normalize_number(invoice.numero))
+        key = (invoice.supplier_vat, invoice.issue_date, normalize_number(invoice.number))
         groups.setdefault(key, []).append(invoice)
     return [group for group in groups.values() if len(group) > 1]
 
@@ -69,12 +69,12 @@ def find_duplicates(invoices: list[ArchivedInvoice]) -> list[list[ArchivedInvoic
 def explain(group: list[ArchivedInvoice]) -> str:
     """Why these invoices are considered the same one, in words."""
     first = group[0]
-    numbers = sorted({invoice.numero for invoice in group})
+    numbers = sorted({invoice.number for invoice in group})
     written = " / ".join(repr(n) for n in numbers)
     files = ", ".join(Path(invoice.source_path).name for invoice in group)
     return (
         f"{len(group)} copies of invoice {written} from {first.supplier_name}"
-        f" ({first.supplier_vat}) dated {first.data}: same supplier, date and number"
+        f" ({first.supplier_vat}) dated {first.issue_date}: same supplier, date and number"
         f" (files: {files})"
     )
 

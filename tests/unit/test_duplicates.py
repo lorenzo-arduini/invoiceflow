@@ -40,10 +40,10 @@ def test_different_numbers_stay_different() -> None:
     assert normalize_number("12/2026") != normalize_number("2026/12")
 
 
-def invoice(id: int, numero: str, data: str = "2026-03-01", vat: str = "IT01234567897") -> (
+def invoice(id: int, number: str, issue_date: str = "2026-03-01", vat: str = "IT01234567897") -> (
     ArchivedInvoice
 ):
-    return ArchivedInvoice(id, vat, "Rossi S.r.l.", numero, data, 12200, f"in/{id}.xml")
+    return ArchivedInvoice(id, vat, "Rossi S.r.l.", number, issue_date, 12200, f"in/{id}.xml")
 
 
 def test_finds_the_same_invoice_written_differently() -> None:
@@ -55,7 +55,7 @@ def test_same_number_but_other_supplier_or_date_is_not_a_duplicate() -> None:
     invoices = [
         invoice(1, "1"),
         invoice(2, "1", vat="IT99999999999"),
-        invoice(3, "1", data="2027-03-01"),
+        invoice(3, "1", issue_date="2027-03-01"),
     ]
     assert find_duplicates(invoices) == []
 
