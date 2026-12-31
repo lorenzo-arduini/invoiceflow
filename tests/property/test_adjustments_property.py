@@ -1,14 +1,17 @@
 """Property tests on random invoices with discounts, pension contributions, stamp duty and
-rounding: correct ones pass, wrong ones are still caught, and XML keeps every field."""
+rounding: correct ones pass, wrong ones are still caught, and XML and the archive keep every
+field."""
 
 from dataclasses import replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 from random import Random
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from invoiceflow import storage
 from invoiceflow.checks import check_invoice
 from invoiceflow.checks.schema import schema_findings
 from invoiceflow.generator import (
@@ -120,3 +123,55 @@ def test_xml_is_valid_and_read_back_unchanged(invoice: Invoice) -> None:
     xml = invoice_to_xml(invoice, "00001")
     assert schema_findings(xml) == []
     assert parse_invoices(xml) == [invoice]
+
+
+def optional_decimal(text: str | None) -> Decimal | None:
+    return None if text is None else Decimal(text)
+
+
+@st.composite
+def adjustments(draw: st.DrawFn) -> Adjustment:
+    """Any discount or surcharge, even one that would not add up: here only storage matters."""
+    amounts = st.none() | st.decimals(min_value=0, max_value=10**6, places=8)
+    return Adjustment(tipo=draw(st.sampled_from(("SC", "MG"))), percentuale=draw(amounts),
+                      importo=draw(amounts))
+
+
+@settings(max_examples=300, deadline=None)
+@given(invoices(), st.lists(adjustments(), max_size=3), st.lists(adjustments(), max_size=3))
+def test_the_archive_keeps_every_extra_exactly(
+    base: Invoice, on_document: list[Adjustment], on_last_line: list[Adjustment]
+) -> None:
+    lines = [*base.lines[:-1], replace(base.lines[-1], sconti=tuple(on_last_line))]
+    invoice = replace(base, sconti=tuple(on_document), lines=lines)
+    connection = storage.connect(Path(":memory:"))
+    try:
+        assert storage.save_invoice(connection, invoice, 0)
+        stored: dict[int | None, list[Adjustment]] = {}
+        for position, tipo, percentage, amount in connection.execute(
+            "SELECT line_position, tipo, percentuale, importo FROM adjustments ORDER BY rowid"
+        ):
+            stored.setdefault(position, []).append(Adjustment(
+                tipo=tipo, percentuale=optional_decimal(percentage),
+                importo=optional_decimal(amount),
+            ))
+        assert tuple(stored.pop(None, [])) == invoice.sconti
+        assert [tuple(stored.pop(n, [])) for n in range(len(lines))] == [x.sconti for x in lines]
+        assert not stored
+
+        casse = [
+            PensionContribution(tipo=tipo, aliquota=Decimal(rate), importo_cents=cents,
+                                aliquota_iva=Decimal(vat_rate), natura=natura)
+            for tipo, rate, cents, vat_rate, natura in connection.execute(
+                "SELECT tipo, aliquota, importo_cents, aliquota_iva, natura"
+                " FROM pension_contributions ORDER BY rowid"
+            )
+        ]
+        assert tuple(casse) == invoice.casse
+        assert connection.execute(
+            "SELECT bollo_cents, arrotondamento_cents FROM invoices"
+        ).fetchone() == (invoice.bollo_cents, invoice.arrotondamento_cents)
+        rounding = connection.execute("SELECT arrotondamento FROM vat_summary ORDER BY rowid")
+        assert [Decimal(r[0]) for r in rounding] == [s.arrotondamento for s in invoice.vat_summary]
+    finally:
+        connection.close()

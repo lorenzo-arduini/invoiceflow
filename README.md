@@ -37,7 +37,8 @@ time:
 - payments coming due in a chosen period;
 - invoices that failed the checks, as a table you can filter by check;
 - invoices uploaded more than once, and which copy is counted;
-- one invoice in detail: header, lines, VAT summary, payments and everything found in it;
+- one invoice in detail: header, lines with their discounts, pension contributions, stamp duty,
+  rounding, VAT summary, payments and everything found in it;
 - supplier categories, which you can set and remove.
 
 You can also drop `.xml`, `.xml.p7m` and `.pdf` files on **Add invoices** in the sidebar. They
@@ -62,8 +63,10 @@ The generator refuses to write into a folder that already holds invoices: choose
    the dashboard sidebar.
 3. **Open the dashboard:** `make run`.
 
-After updating the code, delete `data/invoiceflow.sqlite` and import again: check results are
-saved at import time.
+An archive made by an older version still opens, but check results, discounts, pension
+contributions, stamp duty and rounding are saved at import time: to fill them in for old invoices,
+delete `data/invoiceflow.sqlite` and import again. This also deletes the supplier categories, and
+you need the original files, including those you dropped on the dashboard.
 
 ## Commands
 

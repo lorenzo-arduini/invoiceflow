@@ -246,6 +246,14 @@ def invoice_details(
             column.markdown(f"**{label}:** {value}")
     st.subheader("Lines")
     st.dataframe(detail.lines, hide_index=True)
+    if detail.other_amounts is None:
+        st.caption(
+            "This invoice was imported before discounts, pension contributions, stamp duty and"
+            " rounding were stored, so they are not shown."
+        )
+    elif detail.other_amounts:
+        st.subheader("Other amounts")
+        st.dataframe(detail.other_amounts, hide_index=True)
     vat, payments = st.columns(2)
     with vat:
         st.subheader("VAT summary")
