@@ -6,7 +6,14 @@ import pytest
 from reportlab.pdfgen import canvas
 
 from invoiceflow import storage
-from invoiceflow.anonymize import (
+from invoiceflow.checks import check_invoice, iban_is_valid, italian_vat_is_valid
+from invoiceflow.checks.schema import schema_findings
+from invoiceflow.duplicates import find_duplicates, load_invoices
+from invoiceflow.importers.ingest import ingest_folder
+from invoiceflow.importers.xml_parser import InvoiceFormatError, parse_invoices
+from tests.unit.test_p7m import make_p7m
+from tests.unit.test_xml_parser import SAMPLE
+from tools.anonymize import (
     Anonymizer,
     anonymize_folder,
     anonymize_xml,
@@ -14,15 +21,8 @@ from invoiceflow.anonymize import (
     load_key,
     main,
 )
-from invoiceflow.antifraud import find_frauds
-from invoiceflow.checks import check_invoice, iban_is_valid, partita_iva_is_valid
-from invoiceflow.checks.schema import schema_findings
-from invoiceflow.generator import DatasetConfig, generate_dataset, write_dataset
-from invoiceflow.importers.ingest import ingest_folder
-from invoiceflow.importers.xml_parser import InvoiceFormatError, parse_invoices
-from invoiceflow.pdf_redact import redact_pdf
-from tests.unit.test_p7m import make_p7m
-from tests.unit.test_xml_parser import SAMPLE
+from tools.generator import DatasetConfig, generate_dataset, write_dataset
+from tools.pdf_redact import redact_pdf
 
 ANONYMIZER = Anonymizer(b"test key")
 
@@ -32,21 +32,21 @@ def test_identifying_values_are_gone_and_the_facts_stay() -> None:
     copy = anonymize_xml(original, ANONYMIZER)
     [before], [after] = parse_invoices(original), parse_invoices(copy)
     for secret in (
-        before.cedente.denominazione,
-        before.cedente.partita_iva,
-        before.cedente.indirizzo,
-        before.cessionario.codice_fiscale,
+        before.supplier.company_name,
+        before.supplier.vat_number,
+        before.supplier.address,
+        before.customer.tax_code,
         before.payments[0].iban,
     ):
         assert secret and secret.encode() not in copy
-    assert (after.numero, after.data, after.importo_totale_cents) == (
-        before.numero,
-        before.data,
-        before.importo_totale_cents,
+    assert (after.number, after.issue_date, after.total_cents) == (
+        before.number,
+        before.issue_date,
+        before.total_cents,
     )
-    assert [p.importo_cents for p in after.payments] == [p.importo_cents for p in before.payments]
+    assert [p.amount_cents for p in after.payments] == [p.amount_cents for p in before.payments]
     assert schema_findings(copy) == [] and check_invoice(after) == []
-    assert partita_iva_is_valid(after.cedente.partita_iva)
+    assert italian_vat_is_valid(after.supplier.vat_number)
     assert iban_is_valid(after.payments[0].iban)
 
 
@@ -73,20 +73,22 @@ def test_discounts_pension_contribution_and_stamp_duty_are_kept() -> None:
     )
     xml = xml.replace(b"<PrezzoTotale>90.00", discount + b"<PrezzoTotale>90.00")
     [before], [after] = parse_invoices(xml), parse_invoices(anonymize_xml(xml, ANONYMIZER))
-    assert (after.bollo_cents, after.casse, after.sconti) == (200, before.casse, before.sconti)
-    assert after.casse and after.sconti and after.lines[0].sconti == before.lines[0].sconti != ()
+    assert after.stamp_duty_cents == 200
+    assert after.pension_contributions == before.pension_contributions != ()
+    assert after.adjustments == before.adjustments != ()
+    assert after.lines[0].adjustments == before.lines[0].adjustments != ()
 
 
 def test_free_text_in_a_line_is_replaced() -> None:
     [before] = parse_invoices(SAMPLE.read_bytes())
     copy = anonymize_xml(SAMPLE.read_bytes(), ANONYMIZER)
-    assert before.lines[0].descrizione.encode() not in copy
-    assert parse_invoices(copy)[0].lines[1].descrizione == "Riga 2"
+    assert before.lines[0].description.encode() not in copy
+    assert parse_invoices(copy)[0].lines[1].description == "Riga 2"
 
 
 def test_a_copy_with_an_identifying_value_is_refused() -> None:
     [invoice] = parse_invoices(SAMPLE.read_bytes())
-    vat = invoice.cedente.partita_iva.encode()
+    vat = invoice.supplier.vat_number.encode()
     xml = SAMPLE.read_bytes().replace(b"2026/123", b"FT-" + vat)  # VAT number inside the number
     with pytest.raises(InvoiceFormatError, match="identifying value"):
         anonymize_xml(xml, ANONYMIZER)
@@ -100,7 +102,7 @@ def test_replacements_are_consistent_and_depend_on_the_key() -> None:
 
 
 def test_wrong_check_digits_stay_wrong() -> None:
-    assert not partita_iva_is_valid(ANONYMIZER.vat_number("01234567890"))
+    assert not italian_vat_is_valid(ANONYMIZER.vat_number("01234567890"))
     assert not iban_is_valid(ANONYMIZER.iban("IT60X0542811101000000123457"))
 
 
@@ -139,19 +141,21 @@ def test_the_key_is_kept(tmp_path: Path) -> None:
     assert load_key(key) == load_key(key)
 
 
-def test_the_rules_find_the_same_things_on_the_copies(tmp_path: Path) -> None:
+def test_the_same_errors_and_duplicates_are_found_on_the_copies(tmp_path: Path) -> None:
     write_dataset(generate_dataset(DatasetConfig(n_invoices=150, seed=4)), tmp_path / "gen")
     anonymize_folder(tmp_path / "gen" / "invoices", tmp_path / "copies", tmp_path / "a.key")
     results = []
     for folder, name in ((tmp_path / "gen" / "invoices", "a"), (tmp_path / "copies", "b")):
         connection = storage.connect(tmp_path / f"{name}.sqlite")
         report = ingest_folder(folder, connection)
-        # fake names are unrelated to the real ones, so look-alike names are not preserved
-        flags = [flag.rule for flag in find_frauds(connection) if flag.rule != "clone_supplier"]
-        rules = sorted(flags)
+        problems = sorted(
+            finding.code for p in storage.load_problems(connection) for finding in p.findings
+        )
+        copies = sorted(len(group) for group in find_duplicates(load_invoices(connection)))
         connection.close()
-        results.append((report.imported, report.with_problems, rules))
+        results.append((report.imported, problems, copies))
     assert results[0] == results[1]
+    assert results[0][1] and results[0][2]  # there was something to find
 
 
 # ---- PDF ------------------------------------------------------------------------------------
@@ -230,7 +234,7 @@ def test_pdf_in_the_official_view_keeps_its_labels() -> None:
                  "Valore unitario: 25.00"):
         assert kept in text
     assert "12" not in text.split("Numero documento")[0].split("IVA:")[0]
-    assert "civico" not in text and "0212345678" not in text
+    assert "street_number" not in text and "0212345678" not in text
 
 
 def test_a_name_used_as_company_and_as_person_keeps_the_company_fake(tmp_path: Path) -> None:

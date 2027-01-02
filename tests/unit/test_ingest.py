@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from invoiceflow import storage
-from invoiceflow.generator import DatasetConfig, generate_dataset, write_dataset
 from invoiceflow.importers.ingest import (
     IngestReport,
     ingest_file,
@@ -16,6 +15,7 @@ from invoiceflow.importers.ingest import (
 )
 from tests.unit.test_p7m import make_p7m
 from tests.unit.test_xml_parser import SAMPLE
+from tools.generator import DatasetConfig, generate_dataset, write_dataset
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ def test_imports_xml_and_p7m_and_reports_broken_files(
     report = ingest_folder(folder, connection)
     assert report.imported == 2
     assert [name for name, _ in report.errors] == ["broken.xml"]
-    numbers = connection.execute("SELECT numero FROM invoices ORDER BY numero").fetchall()
+    numbers = connection.execute("SELECT number FROM invoices ORDER BY number").fetchall()
     assert numbers == [("2026/123",), ("2026/200",)]
 
 
@@ -52,7 +52,7 @@ def test_loading_twice_does_not_duplicate(folder: Path, connection: sqlite3.Conn
     again = ingest_folder(folder, connection)
     assert (again.imported, again.already_present) == (0, 2)
     assert connection.execute("SELECT COUNT(*) FROM invoices").fetchone() == (2,)
-    assert connection.execute("SELECT COUNT(*) FROM cedenti").fetchone() == (1,)
+    assert connection.execute("SELECT COUNT(*) FROM suppliers").fetchone() == (1,)
     assert connection.execute("SELECT COUNT(*) FROM lines").fetchone() == (4,)
 
 
@@ -67,12 +67,12 @@ def test_the_same_invoice_in_another_file_is_kept_for_the_duplicate_check(
 def test_amounts_are_stored_as_integer_cents(folder: Path, connection: sqlite3.Connection) -> None:
     ingest_folder(folder, connection)
     total, kind = connection.execute(
-        "SELECT importo_totale_cents, typeof(importo_totale_cents) FROM invoices"
-        " WHERE numero = '2026/123'"
+        "SELECT total_cents, typeof(total_cents) FROM invoices"
+        " WHERE number = '2026/123'"
     ).fetchone()
     assert (total, kind) == (12852, "integer")
     prices = connection.execute(
-        "SELECT prezzo_unitario, prezzo_totale FROM lines ORDER BY rowid LIMIT 2"
+        "SELECT unit_price, total_price FROM lines ORDER BY rowid LIMIT 2"
     ).fetchall()
     assert prices == [("4.50", "90.00"), ("18.00", "18.00")]  # Decimal kept exactly, as text
 
@@ -96,9 +96,9 @@ def test_imports_the_invoices_of_the_generator(
     path = tmp_path / "generated" / "invoices" / f"{dataset.invoices[0].file_id}.xml"
     [read_back] = read_invoices(path, path.read_bytes())
     original = dataset.invoices[0].invoice
-    assert (read_back.numero, read_back.cedente, read_back.lines) == (
-        original.numero,
-        original.cedente,
+    assert (read_back.number, read_back.supplier, read_back.lines) == (
+        original.number,
+        original.supplier,
         original.lines,
     )
 
@@ -115,7 +115,7 @@ def test_problems_found_by_the_checks_are_stored(
     assert (report.imported, report.with_problems) == (3, 1)
 
     [problem] = storage.load_problems(connection)
-    assert (problem.numero, problem.supplier) == ("2026/300", "Alfa Forniture S.r.l.")
+    assert (problem.number, problem.supplier) == ("2026/300", "Alfa Forniture S.r.l.")
     codes = [finding.code for finding in problem.findings]
     assert codes == ["schema", "document_total", "payment_amount"]
     assert "CAP" in problem.findings[0].message

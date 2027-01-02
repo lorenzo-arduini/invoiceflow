@@ -20,7 +20,7 @@ def _is_digits(value: str) -> bool:
     return value != "" and all(c in _DIGITS for c in value)
 
 
-def partita_iva_check_digit(first10: str) -> str:
+def italian_vat_check_digit(first10: str) -> str:
     """Check digit (11th digit) of an Italian partita IVA, given its first 10 digits."""
     if len(first10) != 10 or not _is_digits(first10):
         raise ValueError(f"expected 10 digits, got {first10!r}")
@@ -35,18 +35,18 @@ def partita_iva_check_digit(first10: str) -> str:
     return str((10 - total % 10) % 10)
 
 
-def random_partita_iva(rng: Random) -> str:
+def random_italian_vat(rng: Random) -> str:
     """A random 11-digit partita IVA with a valid office code and check digit."""
-    matricola = "".join(rng.choice(_DIGITS) for _ in range(7))
-    first10 = matricola + f"{rng.choice(_VALID_OFFICE_CODES):03d}"
-    return first10 + partita_iva_check_digit(first10)
+    serial = "".join(rng.choice(_DIGITS) for _ in range(7))
+    first10 = serial + f"{rng.choice(_VALID_OFFICE_CODES):03d}"
+    return first10 + italian_vat_check_digit(first10)
 
 
-def italian_cin(abi: str, cab: str, conto: str) -> str:
+def italian_cin(bank: str, branch: str, account: str) -> str:
     """CIN (control letter) of an Italian BBAN made of ABI (5), CAB (5) and account (12)."""
-    bban = (abi + cab + conto).upper()
-    if len(abi) != 5 or len(cab) != 5 or len(conto) != 12 or not bban.isalnum():
-        raise ValueError(f"malformed BBAN parts: {abi!r} {cab!r} {conto!r}")
+    bban = (bank + branch + account).upper()
+    if len(bank) != 5 or len(branch) != 5 or len(account) != 12 or not bban.isalnum():
+        raise ValueError(f"malformed BBAN parts: {bank!r} {branch!r} {account!r}")
     total = 0
     for i, ch in enumerate(bban):
         value = int(ch) if ch in _DIGITS else ord(ch) - ord("A")
@@ -63,8 +63,8 @@ def iban_check_digits(country: str, bban: str) -> str:
 
 def random_italian_iban(rng: Random) -> str:
     """A random 27-character Italian IBAN with valid CIN and mod-97 check digits."""
-    abi = "".join(rng.choice(_DIGITS) for _ in range(5))
-    cab = "".join(rng.choice(_DIGITS) for _ in range(5))
-    conto = "".join(rng.choice(_DIGITS) for _ in range(12))
-    bban = italian_cin(abi, cab, conto) + abi + cab + conto
+    bank = "".join(rng.choice(_DIGITS) for _ in range(5))
+    branch = "".join(rng.choice(_DIGITS) for _ in range(5))
+    account = "".join(rng.choice(_DIGITS) for _ in range(12))
+    bban = italian_cin(bank, branch, account) + bank + branch + account
     return "IT" + iban_check_digits("IT", bban) + bban

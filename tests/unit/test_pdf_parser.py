@@ -40,24 +40,24 @@ def text(*replacements: tuple[str, str]) -> str:
 
 def test_reads_a_real_pdf_file() -> None:
     invoice = parse_pdf_invoice(make_pdf(LINES), source_path="a.pdf", source_sha256="abc")
-    assert (invoice.numero, invoice.data) == ("2026/042", date(2026, 10, 15))
-    assert (invoice.cedente.denominazione, invoice.cedente.partita_iva) == (
+    assert (invoice.number, invoice.issue_date) == ("2026/042", date(2026, 10, 15))
+    assert (invoice.supplier.company_name, invoice.supplier.vat_number) == (
         "Rossi Informatica S.r.l.",
         "01234567897",
     )
-    assert (invoice.cessionario.denominazione, invoice.cessionario.partita_iva) == (
+    assert (invoice.customer.company_name, invoice.customer.vat_number) == (
         "Studio Bianchi",
         "12345678903",
     )
-    assert invoice.importo_totale_cents == 122000
+    assert invoice.total_cents == 122000
     [summary] = invoice.vat_summary
-    assert (summary.aliquota_iva, summary.imponibile_cents, summary.imposta_cents) == (
+    assert (summary.vat_rate, summary.taxable_cents, summary.vat_cents) == (
         Decimal("22.00"),
         100000,
         22000,
     )
     [payment] = invoice.payments
-    assert (payment.iban, payment.data_scadenza, payment.importo_cents) == (
+    assert (payment.iban, payment.due_date, payment.amount_cents) == (
         IBAN,
         date(2026, 11, 14),
         122000,
@@ -105,24 +105,24 @@ IBAN: IT60X0542811101000000123456
 
 def test_reads_the_official_sdi_view() -> None:
     invoice = invoice_from_text(SDI_VIEW)
-    assert (invoice.numero, invoice.data, invoice.tipo_documento) == (
+    assert (invoice.number, invoice.issue_date, invoice.document_type) == (
         "2026/42",
         date(2026, 10, 15),
         "TD01",
     )
-    assert (invoice.cedente.partita_iva, invoice.cedente.denominazione) == (
+    assert (invoice.supplier.vat_number, invoice.supplier.company_name) == (
         "01234567897",
         "Rossi Informatica S.r.l.",
     )
-    assert (invoice.cessionario.nome, invoice.cessionario.cognome) == ("Mario", "Bianchi")
+    assert (invoice.customer.first_name, invoice.customer.last_name) == ("Mario", "Bianchi")
     [line] = invoice.lines
-    assert (line.quantita, line.prezzo_unitario, line.prezzo_totale) == (
+    assert (line.quantity, line.unit_price, line.total_price) == (
         Decimal("2.00"),
         Decimal("25.00"),
         Decimal("50.00"),
     )
     [payment] = invoice.payments
-    assert (payment.modalita, payment.data_scadenza, payment.importo_cents, payment.iban) == (
+    assert (payment.method, payment.due_date, payment.amount_cents, payment.iban) == (
         "MP05",
         date(2026, 11, 14),
         6100,
@@ -146,12 +146,12 @@ def test_a_wrong_line_in_the_sdi_view_is_caught() -> None:
 )
 def test_number_labels(header: str) -> None:
     changed = text(("FATTURA N. 2026/042 del 15/10/2026", f"{header}\nData: 15/10/2026"))
-    assert invoice_from_text(changed).numero == "FT00012"
+    assert invoice_from_text(changed).number == "FT00012"
 
 
 def test_a_number_with_spaces_around_the_slash_is_read_whole() -> None:
     changed = text(("FATTURA N. 2026/042", "FATTURA N. 2026 / 042"))
-    assert invoice_from_text(changed).numero == "2026 / 042"
+    assert invoice_from_text(changed).number == "2026 / 042"
 
 
 def test_the_issue_date_is_not_the_due_date() -> None:
@@ -159,7 +159,7 @@ def test_the_issue_date_is_not_the_due_date() -> None:
         ("FATTURA N. 2026/042 del 15/10/2026", "Fattura n. 7"),
         ("Scadenza pagamento: 14/11/2026", "Scadenza: 14/11/2026\nData fattura: 15.10.26"),
     )
-    assert invoice_from_text(changed).data == date(2026, 10, 15)
+    assert invoice_from_text(changed).issue_date == date(2026, 10, 15)
 
 
 def test_a_supplier_label_wins_when_the_customer_comes_first() -> None:
@@ -173,11 +173,11 @@ def test_a_supplier_label_wins_when_the_customer_comes_first() -> None:
         ]
     )
     invoice = invoice_from_text(changed)
-    assert (invoice.cedente.denominazione, invoice.cedente.partita_iva) == (
+    assert (invoice.supplier.company_name, invoice.supplier.vat_number) == (
         "Rossi S.r.l.",
         "01234567897",
     )
-    assert invoice.cessionario.partita_iva == "12345678903"
+    assert invoice.customer.vat_number == "12345678903"
 
 
 def test_several_vat_rates() -> None:
@@ -186,7 +186,7 @@ def test_several_vat_rates() -> None:
         ("EUR 1.220,00", "EUR 1.380,00"),
     )
     invoice = invoice_from_text(changed)
-    assert [(s.aliquota_iva, s.natura) for s in invoice.vat_summary] == [
+    assert [(s.vat_rate, s.exemption_code) for s in invoice.vat_summary] == [
         (Decimal("22.00"), ""),
         (Decimal("10.00"), ""),
         (Decimal("0.00"), "N4"),
@@ -199,7 +199,7 @@ def test_vat_written_in_words() -> None:
         ("Aliquota Imponibile Imposta\n", "Imponibile: 1.000,00\n"),
         ("22% 1.000,00 220,00", "IVA 22%: 220,00"),
     )
-    assert invoice_from_text(changed).vat_summary[0].imposta_cents == 22000
+    assert invoice_from_text(changed).vat_summary[0].vat_cents == 22000
 
 
 def test_a_wrong_total_is_caught_by_the_checks() -> None:
@@ -223,7 +223,7 @@ def test_a_payment_net_of_withholding_passes_the_checks(label: str) -> None:
         ),
     )
     invoice = invoice_from_text(changed)
-    assert (invoice.ritenuta_cents, invoice.payments[0].importo_cents) == (20000, 102000)
+    assert (invoice.withholding_cents, invoice.payments[0].amount_cents) == (20000, 102000)
     assert check_invoice(invoice) == []
 
 
@@ -243,7 +243,7 @@ def test_the_sdi_view_reads_withholding() -> None:
         "Importo ritenuta: 6.00\nImporto ritenuta: 4.00\nImporto totale documento: 61.00",
     ).replace("Importo: 61.00", "Importo: 51.00")
     invoice = invoice_from_text(view)
-    assert invoice.ritenuta_cents == 1000
+    assert invoice.withholding_cents == 1000
     assert check_invoice(invoice) == []
 
 
@@ -254,7 +254,7 @@ def test_one_cent_of_rounding_passes_in_the_sdi_view() -> None:
 
 def test_a_credit_note() -> None:
     changed = text(("FATTURA N. 2026/042", "NOTA DI CREDITO N. 2026/042"))
-    assert invoice_from_text(changed).tipo_documento == "TD04"
+    assert invoice_from_text(changed).document_type == "TD04"
 
 
 @pytest.mark.parametrize(
@@ -329,13 +329,13 @@ NO_VAT = "\n".join(
 def test_an_invoice_without_vat_has_one_summary_at_zero() -> None:
     invoice = invoice_from_text(NO_VAT)
     [summary] = invoice.vat_summary
-    assert (summary.aliquota_iva, summary.imponibile_cents, summary.imposta_cents) == (
+    assert (summary.vat_rate, summary.taxable_cents, summary.vat_cents) == (
         Decimal("0.00"),
         35000,
         0,
     )
-    assert summary.natura == "N2.2"
-    assert invoice.importo_totale_cents == 35000
+    assert summary.exemption_code == "N2.2"
+    assert invoice.total_cents == 35000
     assert check_invoice(invoice) == []
 
 

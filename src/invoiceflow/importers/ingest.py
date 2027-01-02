@@ -95,12 +95,12 @@ def ingest_file(
 
 
 def load_categories(csv_path: Path, connection: sqlite3.Connection) -> int:
-    """Read supplier categories from a CSV with columns partita_iva and category (the
+    """Read supplier categories from a CSV with columns vat_number and category (the
     suppliers.csv written by the generator has them). Returns how many were applied."""
     applied = 0
     with open(csv_path, encoding="utf-8", newline="") as file:
         for row in csv.DictReader(file):
-            if storage.set_category(connection, row["partita_iva"], row["category"]):
+            if storage.set_category(connection, row["vat_number"], row["category"]):
                 applied += 1
     return applied
 
@@ -110,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("folder", type=Path, help="folder with .xml / .xml.p7m / .pdf files")
     parser.add_argument("--db", type=Path, default=Path("data") / "invoiceflow.sqlite")
     parser.add_argument(
-        "--categories", type=Path, help="CSV with columns partita_iva,category (optional)"
+        "--categories", type=Path, help="CSV with columns vat_number,category (optional)"
     )
     args = parser.parse_args(argv)
     if not args.folder.is_dir():

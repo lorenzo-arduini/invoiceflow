@@ -20,15 +20,8 @@ Core — finish and test first:
 4. **Archive and dashboard**: SQLite database + Streamlit UI (spend by month, supplier, category;
    invoices coming due).
 
-Anti-fraud — out of the pipeline for now: the code and its tests stay, but the dashboard does not
-use them (only `make frauds` does). Each flag must explain *why*:
-- IBAN different from the one this supplier usually uses;
-- supplier with a near-identical name to a known one but different VAT number or IBAN;
-- VAT number that doesn't exist, checked via the EU VIES API (cache results; if VIES is down,
-  mark the invoice "not verified" instead of failing);
-- amount far outside the usual range for that supplier.
-
-Out of scope: sending to SdI, bank connections, automatic payments, full tax management.
+Out of scope: sending to SdI, bank connections, automatic payments, full tax management, fraud
+detection (tried and removed in Dec 2026; the code is in git history, up to commit c3479e7).
 
 ### Progress and next steps
 
@@ -61,10 +54,14 @@ Without an activated venv: `make check PYTHON=.venv/bin/python`.
 
 - `src/invoiceflow/importers/` — XML, `.p7m`, PDF readers
 - `src/invoiceflow/checks/` — arithmetic, VAT number, IBAN, date checks
-- `src/invoiceflow/antifraud/` — fraud rules (not used by the dashboard)
-- `src/invoiceflow/generator/` — fake-invoice generator (labelled errors, duplicates, frauds)
+- `src/invoiceflow/model.py` — what an invoice is; `storage.py` — the SQLite archive; `upgrade.py` —
+  converts archives made by older versions
 - `src/invoiceflow/money.py` — money helpers (integer cents / `Decimal`)
-- `src/invoiceflow/dashboard.py` — Streamlit entry point
+- `src/invoiceflow/reports.py` — the dashboard's data (plain values); `display.py` — the same as text;
+  `dashboard.py` — Streamlit entry point
+- `tools/` — development tools, not part of the program: `generator/` (fake invoices with labelled
+  errors and duplicates), `anonymize.py` and `pdf_redact.py` (anonymized copies of real invoices).
+  They may import `invoiceflow`, never the other way round
 - `tests/unit/` — regular pytest tests; `tests/property/` — hypothesis tests on generated invoices
 - `data/` — real and generated invoices; **git-ignored on purpose**, never commit invoices
 
@@ -74,12 +71,14 @@ Without an activated venv: `make check PYTHON=.venv/bin/python`.
   spec says. Use the helpers in `money.py`.
 - **Portable**: must run on Windows and Linux. Use `pathlib`, open files with an explicit
   `encoding=`, no shell-outs to external programs (read `.p7m` with a Python library).
+- **English names**: variables, fields and database columns are in English. `model.py` gives the
+  FatturaPA element behind each field. Italian stays only where it is data: XML element names, words
+  looked for in PDFs, messages that name an element.
 - **Typed**: all code passes `mypy --strict` and `ruff`.
-- **Tested**: every check and fraud rule gets unit tests; invariants like
+- **Tested**: every check gets unit tests; invariants like
   "sum of lines = taxable amount" get hypothesis property tests over thousands of random invoices.
-- **Scales**: duplicate and clone-supplier search must use indexes (e.g. group by supplier and
-  amount before comparing), not compare every invoice with every other — it must stay fast at
-  100,000 invoices.
+- **Scales**: duplicate search must use an index (group by supplier, date and number), not compare
+  every invoice with every other — it must stay fast at 100,000 invoices.
 - **Parallel**: importing/checking hundreds of PDFs should use multiple cores.
 - **Privacy**: real invoices are used only with permission and anonymized; they never go to GitHub.
 
@@ -99,7 +98,7 @@ gh auth setup-git      # lets plain `git push` use the gh login
 
 ## How we measure success
 
-- Errors found: alter one random field in 1,000 correct invoices, count how many the checks catch.
-- Frauds found and false alarms per 100 generated invoices.
+- Errors found: alter one random field in 1,000 correct invoices, count how many the checks catch,
+  and how many correct invoices they report by mistake.
 - PDF reading: % of fields read correctly on real invoices, before and after the checks.
 - Speed: duplicate search on 1k / 10k / 100k invoices, pairwise vs. indexed.

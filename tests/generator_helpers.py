@@ -14,7 +14,7 @@ def iban_is_valid(iban: str) -> bool:
     return int(digits) % 97 == 1
 
 
-def partita_iva_is_valid(vat: str) -> bool:
+def italian_vat_is_valid(vat: str) -> bool:
     if len(vat) != 11 or not vat.isdigit():
         return False
     total = 0
@@ -32,28 +32,28 @@ def broken_rules(invoice: Invoice) -> set[str]:
     """Names of the rules this invoice breaks (empty set = correct invoice)."""
     broken: set[str] = set()
     for line in invoice.lines:
-        assert line.quantita is not None
-        if _round_cents(line.quantita * line.prezzo_unitario) != _round_cents(line.prezzo_totale):
+        assert line.quantity is not None
+        if _round_cents(line.quantity * line.unit_price) != _round_cents(line.total_price):
             broken.add("line_total")
     for s in invoice.vat_summary:
-        same_rate = [ln.prezzo_totale for ln in invoice.lines
-                     if (ln.aliquota_iva, ln.natura) == (s.aliquota_iva, s.natura)]
+        same_rate = [ln.total_price for ln in invoice.lines
+                     if (ln.vat_rate, ln.exemption_code) == (s.vat_rate, s.exemption_code)]
         lines_sum = _round_cents(sum(same_rate, Decimal(0)))
-        if lines_sum != s.imponibile_cents:
+        if lines_sum != s.taxable_cents:
             broken.add("taxable_amount")
-        if _round_cents(Decimal(s.imponibile_cents) / 100 * s.aliquota_iva / 100) \
-                != s.imposta_cents:
+        if _round_cents(Decimal(s.taxable_cents) / 100 * s.vat_rate / 100) \
+                != s.vat_cents:
             broken.add("vat_amount")
-    total = sum(s.imponibile_cents + s.imposta_cents for s in invoice.vat_summary)
-    if total != invoice.importo_totale_cents:
+    total = sum(s.taxable_cents + s.vat_cents for s in invoice.vat_summary)
+    if total != invoice.total_cents:
         broken.add("document_total")
     for p in invoice.payments:
-        if p.importo_cents != invoice.importo_totale_cents:
+        if p.amount_cents != invoice.total_cents:
             broken.add("payment_amount")
         if not iban_is_valid(p.iban):
             broken.add("iban")
-        if p.data_scadenza is None or p.data_scadenza < invoice.data:
+        if p.due_date is None or p.due_date < invoice.issue_date:
             broken.add("due_date_before_issue")
-    if not partita_iva_is_valid(invoice.cedente.partita_iva):
+    if not italian_vat_is_valid(invoice.supplier.vat_number):
         broken.add("supplier_vat_number")
     return broken

@@ -6,10 +6,10 @@ from random import Random
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
-from invoiceflow.checks import check_invoice, iban_is_valid, partita_iva_is_valid
-from invoiceflow.generator import ERROR_KINDS, corrupt, make_client, make_invoice, make_supplier
-from invoiceflow.generator.ids import random_italian_iban, random_partita_iva
+from invoiceflow.checks import check_invoice, iban_is_valid, italian_vat_is_valid
 from invoiceflow.model import Invoice
+from tools.generator import ERROR_KINDS, corrupt, make_client, make_invoice, make_supplier
+from tools.generator.ids import random_italian_iban, random_italian_vat
 
 
 @st.composite
@@ -33,11 +33,11 @@ def test_every_planted_error_is_caught_by_its_rule(invoice: Invoice, kind: str, 
 
 
 @given(st.integers(min_value=0), st.integers(min_value=0, max_value=10), st.integers(0, 9))
-def test_any_single_wrong_digit_in_a_partita_iva_is_caught(seed: int, pos: int, d: int) -> None:
-    vat = random_partita_iva(Random(seed))
+def test_any_single_wrong_digit_in_an_italian_vat_is_caught(seed: int, pos: int, d: int) -> None:
+    vat = random_italian_vat(Random(seed))
     assume(vat[pos] != str(d))
-    assert partita_iva_is_valid(vat)
-    assert not partita_iva_is_valid(vat[:pos] + str(d) + vat[pos + 1 :])
+    assert italian_vat_is_valid(vat)
+    assert not italian_vat_is_valid(vat[:pos] + str(d) + vat[pos + 1 :])
 
 
 @given(st.integers(min_value=0), st.integers(min_value=5, max_value=26), st.integers(0, 9))

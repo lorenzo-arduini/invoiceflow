@@ -3,8 +3,8 @@
     python -m invoiceflow.checks.evaluate data/generated/run1
 
 For every kind of error the generator plants, it counts how many invoices the checks catch
-(the expected rule is among the findings), and it counts false alarms: correct invoices, and
-frauds or duplicates (which are arithmetically correct), that the checks report anyway.
+(the expected rule is among the findings), and it counts false alarms: correct invoices and
+duplicates (which add up correctly) that the checks report anyway.
 """
 
 import argparse
@@ -21,7 +21,7 @@ from invoiceflow.importers.ingest import read_invoices
 class Evaluation:
     planted: Counter[str] = field(default_factory=Counter)  # errors per kind
     caught: Counter[str] = field(default_factory=Counter)  # of which reported by the checks
-    clean: int = 0  # invoices that should pass (ok, duplicate, fraud)
+    clean: int = 0  # invoices that should pass (ok, duplicate)
     false_alarms: list[tuple[str, str]] = field(default_factory=list)  # (file, rule)
 
 

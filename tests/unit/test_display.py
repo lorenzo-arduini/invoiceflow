@@ -1,0 +1,86 @@
+from datetime import date
+from decimal import Decimal
+
+from invoiceflow import display
+from invoiceflow.model import Adjustment, Line, Payment, PensionContribution, VatSummary
+from invoiceflow.reports import InvoiceDetail
+
+DETAIL = InvoiceDetail(
+    supplier="Alfa S.r.l.",
+    supplier_vat="IT01234567897",
+    customer="Giulia Bianchi",
+    document_type="TD01",
+    number="7",
+    issue_date="2026-03-05",
+    total_cents=123456,
+    source_path="a/b.xml",
+    stamp_duty_cents=200,
+    rounding_cents=-52,
+    lines=[],
+    adjustments=(Adjustment(kind="SC", amount=Decimal("0.50")),),
+    pension_contributions=(
+        PensionContribution(kind="TC01", rate=Decimal("4.00"), amount_cents=360,
+                            vat_rate=Decimal("22.00")),
+        PensionContribution(kind="TC22", rate=Decimal("2.00"), amount_cents=180,
+                            vat_rate=Decimal("0.00"), exemption_code="N2.2"),
+    ),
+    vat_summary=[],
+    payments=[],
+)
+
+
+def test_money() -> None:
+    assert display.euros(123456) == "€ 1,234.56"
+    assert [display.whole_euros(cents) for cents in (149, 150, 0)] == [1, 2, 0]
+
+
+def test_discounts_and_surcharges() -> None:
+    assert display.adjustment(Adjustment(kind="SC", percentage=Decimal("10.00"))) == "-10.00%"
+    surcharge = Adjustment(kind="MG", amount=Decimal("0.12345678"))
+    assert display.adjustment(surcharge) == "€ +0.12345678"
+    # an amount wins over a percentage when both are written, as in the checks
+    both = Adjustment(kind="MG", percentage=Decimal(3), amount=Decimal("0.50"))
+    assert display.adjustment(both) == "€ +0.50"
+
+
+def test_header() -> None:
+    assert display.header(DETAIL) == {
+        "Supplier": "Alfa S.r.l. (IT01234567897)",
+        "Customer": "Giulia Bianchi",
+        "Document": "TD01 n. 7 of 2026-03-05",
+        "Total": "€ 1,234.56",
+        "File": "a/b.xml",
+    }
+
+
+def test_other_amounts() -> None:
+    assert [(row["what"], row["amount"]) for row in display.other_amount_rows(DETAIL)] == [
+        ("Discount or surcharge on the whole document", "€ -0.50"),
+        ("Pension contribution TC01 4.00% (VAT 22.00%)", "€ 3.60"),
+        ("Pension contribution TC22 2.00% (VAT 0.00% N2.2)", "€ 1.80"),
+        ("Stamp duty", "€ 2.00"),
+        ("Rounding of the total", "€ -0.52"),
+    ]
+
+
+def test_lines() -> None:
+    discounts = (Adjustment(kind="SC", percentage=Decimal(10)),
+                 Adjustment(kind="MG", amount=Decimal(1)))
+    line = Line(line_number=1, description="Carta", unit_price=Decimal("4.50"),
+                total_price=Decimal("5.05"), vat_rate=Decimal("22.00"), adjustments=discounts)
+    [row] = display.line_rows([line])
+    assert (row["#"], row["quantity"], row["unit price"]) == ("1", "", "4.50")
+    assert (row["discounts"], row["total"]) == ("-10%, € +1", "5.05")
+
+
+def test_vat_summary_and_payments() -> None:
+    summary = VatSummary(vat_rate=Decimal("22.00"), taxable_cents=9000, vat_cents=1980)
+    rounded = VatSummary(vat_rate=Decimal("4.00"), taxable_cents=1800, vat_cents=72,
+                         rounding=Decimal("0.00333333"))
+    rows = display.vat_rows([summary, rounded])
+    assert [row["rounding"] for row in rows] == ["", "+0.00333333"]
+    assert (rows[0]["taxable"], rows[0]["VAT"]) == ("€ 90.00", "€ 19.80")
+
+    due = Payment(method="MP05", due_date=date(2026, 4, 1), amount_cents=6426)
+    rows = display.payment_rows([due, Payment()])
+    assert [(row["due"], row["amount"]) for row in rows] == [("2026-04-01", "€ 64.26"), ("", "")]

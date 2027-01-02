@@ -1,25 +1,28 @@
 """Property tests on random invoices with discounts, pension contributions, stamp duty and
-rounding: correct ones pass, wrong ones are still caught, and XML keeps every field."""
+rounding: correct ones pass, wrong ones are still caught, and XML and the archive keep every
+field."""
 
 from dataclasses import replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 from random import Random
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from invoiceflow import reports, storage
 from invoiceflow.checks import check_invoice
 from invoiceflow.checks.schema import schema_findings
-from invoiceflow.generator import (
+from invoiceflow.importers.xml_parser import parse_invoices
+from invoiceflow.model import Adjustment, Invoice, PensionContribution
+from tools.generator import (
     corrupt,
     invoice_to_xml,
     make_client,
     make_invoice,
     make_supplier,
 )
-from invoiceflow.importers.xml_parser import parse_invoices
-from invoiceflow.model import Adjustment, Invoice, PensionContribution
 
 CENT = Decimal("0.01")
 
@@ -37,51 +40,52 @@ def invoices(draw: st.DrawFn) -> Invoice:
 
     lines = []
     for line in base.lines:
-        price, sconti = line.prezzo_unitario, []
+        price, adjustments = line.unit_price, []
         for rate in draw(st.lists(st.integers(1, 5000), max_size=2)):
             percentage = Decimal(rate) / 100
             if draw(st.booleans()):
-                sconti.append(Adjustment(tipo="SC", percentuale=percentage))
+                adjustments.append(Adjustment(kind="SC", percentage=percentage))
                 price *= 1 - percentage / 100
             else:
-                sconti.append(Adjustment(tipo="MG", percentuale=percentage))
+                adjustments.append(Adjustment(kind="MG", percentage=percentage))
                 price *= 1 + percentage / 100
-        assert line.quantita is not None
-        total = rounded(price * line.quantita)
-        lines.append(replace(line, sconti=tuple(sconti), prezzo_totale=total))
+        assert line.quantity is not None
+        total = rounded(price * line.quantity)
+        lines.append(replace(line, adjustments=tuple(adjustments), total_price=total))
 
-    casse = []
+    pension_contributions = []
     if draw(st.booleans()):
         first = lines[0]
-        casse.append(PensionContribution(
-            tipo="TC01", aliquota=Decimal(4), importo_cents=draw(st.integers(1, 100_000)),
-            aliquota_iva=first.aliquota_iva, natura=first.natura,
+        pension_contributions.append(PensionContribution(
+            kind="TC01", rate=Decimal(4), amount_cents=draw(st.integers(1, 100_000)),
+            vat_rate=first.vat_rate, exemption_code=first.exemption_code,
         ))
 
     summaries = []
     for summary in base.vat_summary:
-        key = (summary.aliquota_iva, summary.natura)
+        key = (summary.vat_rate, summary.exemption_code)
         rounding = Decimal(draw(st.integers(-99, 99))) / 100
-        taxable = sum((x.prezzo_totale for x in lines if (x.aliquota_iva, x.natura) == key),
+        taxable = sum((x.total_price for x in lines if (x.vat_rate, x.exemption_code) == key),
                       rounding)
-        taxable += sum(Decimal(c.importo_cents) / 100 for c in casse
-                       if (c.aliquota_iva, c.natura) == key)
-        vat = rounded(taxable * summary.aliquota_iva / 100)
+        taxable += sum(Decimal(c.amount_cents) / 100 for c in pension_contributions
+                       if (c.vat_rate, c.exemption_code) == key)
+        vat = rounded(taxable * summary.vat_rate / 100)
         summaries.append(replace(
-            summary, arrotondamento=rounding, imponibile_cents=int(taxable * 100),
-            imposta_cents=int(vat * 100),
+            summary, rounding=rounding, taxable_cents=int(taxable * 100),
+            vat_cents=int(vat * 100),
         ))
 
     stamp_duty = draw(st.sampled_from((0, 200)))
     rounding_cents = draw(st.integers(-99, 99))
-    total_cents = sum(s.imponibile_cents + s.imposta_cents for s in summaries)
+    total_cents = sum(s.taxable_cents + s.vat_cents for s in summaries)
     total_cents += draw(st.sampled_from((0, stamp_duty))) + draw(
         st.sampled_from((0, rounding_cents))
     )
     return replace(
-        base, lines=lines, casse=tuple(casse), vat_summary=summaries, bollo_cents=stamp_duty,
-        arrotondamento_cents=rounding_cents, importo_totale_cents=total_cents,
-        payments=[replace(base.payments[0], importo_cents=total_cents)],
+        base, lines=lines, pension_contributions=tuple(pension_contributions),
+        vat_summary=summaries, stamp_duty_cents=stamp_duty, rounding_cents=rounding_cents,
+        total_cents=total_cents,
+        payments=[replace(base.payments[0], amount_cents=total_cents)],
     )
 
 
@@ -108,9 +112,9 @@ def test_totals_off_by_more_than_the_extras_are_caught(
     invoice: Invoice, error: int, too_high: bool
 ) -> None:
     # at least 5.00: more than stamp duty (2.00) and twice the rounding (0.99) together
-    assert invoice.importo_totale_cents is not None
-    wrong = invoice.importo_totale_cents + (error if too_high else -error)
-    codes = {f.code for f in check_invoice(replace(invoice, importo_totale_cents=wrong))}
+    assert invoice.total_cents is not None
+    wrong = invoice.total_cents + (error if too_high else -error)
+    codes = {f.code for f in check_invoice(replace(invoice, total_cents=wrong))}
     assert {"document_total", "payment_amount"} <= codes
 
 
@@ -120,3 +124,33 @@ def test_xml_is_valid_and_read_back_unchanged(invoice: Invoice) -> None:
     xml = invoice_to_xml(invoice, "00001")
     assert schema_findings(xml) == []
     assert parse_invoices(xml) == [invoice]
+
+
+@st.composite
+def any_adjustment(draw: st.DrawFn) -> Adjustment:
+    """Any discount or surcharge, even one that would not add up: here only storage matters."""
+    amounts = st.none() | st.decimals(min_value=0, max_value=10**6, places=8)
+    return Adjustment(kind=draw(st.sampled_from(("SC", "MG"))), percentage=draw(amounts),
+                      amount=draw(amounts))
+
+
+@settings(max_examples=300, deadline=None)
+@given(invoices(), st.lists(any_adjustment(), max_size=3), st.lists(any_adjustment(), max_size=3))
+def test_the_archive_gives_back_what_it_was_given(
+    base: Invoice, on_document: list[Adjustment], on_last_line: list[Adjustment]
+) -> None:
+    lines = [*base.lines[:-1], replace(base.lines[-1], adjustments=tuple(on_last_line))]
+    invoice = replace(base, adjustments=tuple(on_document), lines=lines)
+    connection = storage.connect(Path(":memory:"))
+    try:
+        assert storage.save_invoice(connection, invoice, 0)
+        detail = reports.invoice_detail(connection, 1)
+    finally:
+        connection.close()
+    assert detail.lines == invoice.lines
+    assert detail.adjustments == invoice.adjustments
+    assert detail.pension_contributions == invoice.pension_contributions
+    assert detail.stamp_duty_cents == invoice.stamp_duty_cents
+    assert detail.rounding_cents == invoice.rounding_cents
+    assert detail.vat_summary == invoice.vat_summary
+    assert detail.payments == invoice.payments

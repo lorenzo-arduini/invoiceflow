@@ -1,93 +1,110 @@
+"""An invoice, as every part of the program sees it.
+
+Names are in English; the comment next to each field gives the FatturaPA element it comes from.
+Amounts in *_cents are integers. Quantities, unit prices, rates and amounts with more than two
+decimals are Decimal. Never float.
+"""
+
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-# Convenzione: *_cents = int (centesimi, importi a 2 decimali della fattura).
-#              Decimal = quantità, prezzo unitario, aliquote (mai float).
 
 @dataclass(frozen=True, kw_only=True)
 class Party:
-    """Cedente/prestatore o cessionario/committente."""
-    denominazione: str = ""        # ragione sociale (azienda)...
-    nome: str = ""                 # ...oppure persona fisica
-    cognome: str = ""
-    id_paese: str = ""             # IdFiscaleIVA/IdPaese, es. "IT"
-    partita_iva: str = ""          # IdFiscaleIVA/IdCodice; "" se privato senza P.IVA
-    codice_fiscale: str = ""
-    indirizzo: str = ""            # Sede
-    cap: str = ""
-    comune: str = ""
-    provincia: str = ""            # due lettere, solo IT
-    nazione: str = "IT"
+    """The supplier (CedentePrestatore) or the customer (CessionarioCommittente)."""
+
+    company_name: str = ""  # Denominazione, for a company...
+    first_name: str = ""  # Nome, ...or for a person
+    last_name: str = ""  # Cognome
+    country_code: str = ""  # IdFiscaleIVA/IdPaese, e.g. "IT"
+    vat_number: str = ""  # IdFiscaleIVA/IdCodice (partita IVA); "" for a private customer
+    tax_code: str = ""  # CodiceFiscale
+    address: str = ""  # Sede/Indirizzo and NumeroCivico
+    postal_code: str = ""  # Sede/CAP
+    city: str = ""  # Sede/Comune
+    province: str = ""  # Sede/Provincia, two letters, only in Italy
+    country: str = "IT"  # Sede/Nazione
+
 
 @dataclass(frozen=True, kw_only=True)
 class Adjustment:
-    """ScontoMaggiorazione (ripetuto): su una riga o su tutto il documento."""
-    tipo: str                          # SC = sconto, MG = maggiorazione
-    percentuale: Decimal | None = None
-    importo: Decimal | None = None     # fino a 8 decimali; se presente vale più di percentuale
+    """ScontoMaggiorazione: a discount or surcharge, on a line or on the whole document."""
+
+    kind: str  # Tipo: SC = discount, MG = surcharge
+    percentage: Decimal | None = None  # Percentuale
+    amount: Decimal | None = None  # Importo, up to 8 decimals; wins over the percentage
+
 
 @dataclass(frozen=True, kw_only=True)
 class PensionContribution:
-    """DatiCassaPrevidenziale (ripetuto): es. il 4% della cassa avvocati, soggetto a IVA."""
-    tipo: str                          # TC01..TC22
-    aliquota: Decimal                  # AlCassa, percentuale
-    importo_cents: int                 # ImportoContributoCassa
-    aliquota_iva: Decimal
-    natura: str = ""                   # obbligatorio se aliquota_iva == 0
+    """DatiCassaPrevidenziale: e.g. the 4% of the lawyers' pension fund. VAT applies to it."""
+
+    kind: str  # TipoCassa: TC01..TC22
+    rate: Decimal  # AlCassa, a percentage
+    amount_cents: int  # ImportoContributoCassa
+    vat_rate: Decimal  # AliquotaIVA
+    exemption_code: str = ""  # Natura, required when vat_rate is 0
+
 
 @dataclass(frozen=True, kw_only=True)
 class Line:
-    """DettaglioLinee (ripetuta)."""
-    numero_linea: int
-    descrizione: str
-    quantita: Decimal | None = None    # opzionale nello schema
-    unita_misura: str = ""
-    prezzo_unitario: Decimal           # fino a 8 decimali
-    prezzo_totale: Decimal             # PrezzoTotale, da 2 a 8 decimali: si arrotonda
-                                       # al centesimo solo la somma (ImponibileImporto)
-    aliquota_iva: Decimal              # percentuale, es. Decimal("22.00")
-    natura: str = ""                   # N1..N7, obbligatorio se aliquota == 0
-    sconti: tuple[Adjustment, ...] = ()    # applicati in ordine al prezzo unitario
+    """DettaglioLinee."""
+
+    line_number: int  # NumeroLinea
+    description: str  # Descrizione
+    quantity: Decimal | None = None  # Quantita, optional
+    unit: str = ""  # UnitaMisura
+    unit_price: Decimal  # PrezzoUnitario, up to 8 decimals
+    # PrezzoTotale, 2 to 8 decimals: only the sum of the lines is rounded to the cent
+    total_price: Decimal
+    vat_rate: Decimal  # AliquotaIVA, a percentage, e.g. Decimal("22.00")
+    exemption_code: str = ""  # Natura: N1..N7, why there is no VAT; required when vat_rate is 0
+    adjustments: tuple[Adjustment, ...] = ()  # applied to the unit price, in order
+
 
 @dataclass(frozen=True, kw_only=True)
 class VatSummary:
-    """DatiRiepilogo: UNO per aliquota (lista, non singolo)."""
-    aliquota_iva: Decimal
-    imponibile_cents: int              # ImponibileImporto
-    imposta_cents: int                 # Imposta
-    esigibilita_iva: str = ""          # I / D / S
-    natura: str = ""
-    arrotondamento: Decimal = Decimal(0)   # fino a 8 decimali, anche negativo
+    """DatiRiepilogo: one for each VAT rate."""
+
+    vat_rate: Decimal  # AliquotaIVA
+    taxable_cents: int  # ImponibileImporto
+    vat_cents: int  # Imposta
+    vat_payability: str = ""  # EsigibilitaIVA: I = immediate, D = deferred, S = split payment
+    exemption_code: str = ""  # Natura
+    rounding: Decimal = Decimal(0)  # Arrotondamento, up to 8 decimals, also negative
+
 
 @dataclass(frozen=True, kw_only=True)
 class Payment:
-    """DettaglioPagamento (ripetuto)."""
-    modalita: str = ""                 # MP01..MP23
-    data_scadenza: date | None = None
-    importo_cents: int | None = None
-    iban: str = ""
+    """DettaglioPagamento: one instalment."""
+
+    method: str = ""  # ModalitaPagamento: MP01..MP23
+    due_date: date | None = None  # DataScadenzaPagamento
+    amount_cents: int | None = None  # ImportoPagamento
+    iban: str = ""  # IBAN
+
 
 @dataclass(frozen=True, kw_only=True)
 class Invoice:
-    # DatiGeneraliDocumento
-    tipo_documento: str                # TD01..
-    divisa: str                        # "EUR"
-    data: date                         # Data emissione
-    numero: str                        # es. "2026/042"
-    importo_totale_cents: int | None = None   # ImportoTotaleDocumento è OPZIONALE
-    ritenuta_cents: int = 0            # somma di DatiRitenuta/ImportoRitenuta
-    bollo_cents: int = 0               # DatiBollo/ImportoBollo; 0 = nessun bollo
-    casse: tuple[PensionContribution, ...] = ()
-    sconti: tuple[Adjustment, ...] = ()    # sull'intero documento
-    arrotondamento_cents: int = 0      # Arrotondamento sul totale, anche negativo
+    # from DatiGeneraliDocumento
+    document_type: str  # TipoDocumento: TD01 = invoice, TD04 = credit note...
+    currency: str  # Divisa, e.g. "EUR"
+    issue_date: date  # Data
+    number: str  # Numero, e.g. "2026/042"
+    total_cents: int | None = None  # ImportoTotaleDocumento, optional
+    withholding_cents: int = 0  # the sum of DatiRitenuta/ImportoRitenuta
+    stamp_duty_cents: int = 0  # DatiBollo/ImportoBollo; 0 = no stamp duty
+    pension_contributions: tuple[PensionContribution, ...] = ()  # DatiCassaPrevidenziale
+    adjustments: tuple[Adjustment, ...] = ()  # ScontoMaggiorazione on the whole document
+    rounding_cents: int = 0  # Arrotondamento of the total, also negative
 
-    cedente: Party
-    cessionario: Party
+    supplier: Party
+    customer: Party
     lines: list[Line]
     vat_summary: list[VatSummary]
     payments: list[Payment]
 
-    # Provenienza — serve a duplicati/dedup e a tracciare da dove viene
+    # where it was read from, to trace it and to recognise a file loaded twice
     source_path: str = ""
-    source_sha256: str = ""            # hash dei byte grezzi del file
+    source_sha256: str = ""  # hash of the raw bytes of the file

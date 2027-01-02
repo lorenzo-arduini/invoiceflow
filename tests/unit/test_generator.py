@@ -8,7 +8,9 @@ from random import Random
 
 import pytest
 
-from invoiceflow.generator import (
+from invoiceflow.model import Invoice
+from tests.generator_helpers import broken_rules, iban_is_valid, italian_vat_is_valid
+from tools.generator import (
     ERROR_KINDS,
     DatasetConfig,
     corrupt,
@@ -18,19 +20,17 @@ from invoiceflow.generator import (
     make_invoice,
     make_supplier,
 )
-from invoiceflow.generator.__main__ import main
-from invoiceflow.generator.dataset import progressivo
-from invoiceflow.generator.ids import (
+from tools.generator.__main__ import main
+from tools.generator.dataset import file_number
+from tools.generator.ids import (
     iban_check_digits,
     italian_cin,
-    partita_iva_check_digit,
+    italian_vat_check_digit,
     random_italian_iban,
-    random_partita_iva,
+    random_italian_vat,
 )
-from invoiceflow.generator.scenarios import near_identical_name, reformat_number
-from invoiceflow.generator.xml_writer import NAMESPACE, format_decimal
-from invoiceflow.model import Invoice
-from tests.generator_helpers import broken_rules, iban_is_valid, partita_iva_is_valid
+from tools.generator.scenarios import reformat_number
+from tools.generator.xml_writer import NAMESPACE, format_decimal
 
 
 def _invoice(seed: int) -> Invoice:
@@ -41,8 +41,8 @@ def _invoice(seed: int) -> Invoice:
 
 # --- identifiers -----------------------------------------------------------------------------
 
-def test_partita_iva_check_digit_known_example() -> None:
-    assert partita_iva_check_digit("0123456789") == "7"
+def test_italian_vat_check_digit_known_example() -> None:
+    assert italian_vat_check_digit("0123456789") == "7"
 
 
 def test_italian_iban_known_example() -> None:
@@ -54,7 +54,7 @@ def test_italian_iban_known_example() -> None:
 def test_random_identifiers_are_valid() -> None:
     rng = Random(1)
     for _ in range(500):
-        assert partita_iva_is_valid(random_partita_iva(rng))
+        assert italian_vat_is_valid(random_italian_vat(rng))
         iban = random_italian_iban(rng)
         assert len(iban) == 27 and iban_is_valid(iban)
 
@@ -67,10 +67,10 @@ def test_generated_invoice_is_correct() -> None:
 
 def test_money_is_never_float() -> None:
     inv = _invoice(3)
-    assert isinstance(inv.importo_totale_cents, int)
+    assert isinstance(inv.total_cents, int)
     for line in inv.lines:
-        assert isinstance(line.prezzo_unitario, Decimal)
-        assert isinstance(line.prezzo_totale, Decimal)
+        assert isinstance(line.unit_price, Decimal)
+        assert isinstance(line.total_price, Decimal)
 
 
 # --- errors ----------------------------------------------------------------------------------
@@ -99,22 +99,14 @@ def test_unknown_error_kind_is_rejected() -> None:
         corrupt(_invoice(0), Random(0), "nope")
 
 
-# --- names and numbers -----------------------------------------------------------------------
-
-def test_near_identical_name_differs_slightly() -> None:
-    rng = Random(0)
-    for name in ("Rossi Informatica S.r.l.", "Tecnoenergia S.p.A.", "Net Gallo & C. S.a.s."):
-        clone = near_identical_name(name, rng)
-        assert clone != name
-        assert abs(len(clone) - len(name)) <= 3
-
+# --- numbers ---------------------------------------------------------------------------------
 
 def test_reformat_number_keeps_the_digits() -> None:
     rng = Random(0)
-    for numero in ("42", "2026/042", "FT00042", "A0007", "2026-0042"):
-        other = reformat_number(numero, rng)
-        assert other != numero
-        assert [int(x) for x in _digit_runs(other)] == [int(x) for x in _digit_runs(numero)]
+    for number in ("42", "2026/042", "FT00042", "A0007", "2026-0042"):
+        other = reformat_number(number, rng)
+        assert other != number
+        assert [int(x) for x in _digit_runs(other)] == [int(x) for x in _digit_runs(number)]
 
 
 def _digit_runs(text: str) -> list[str]:
@@ -122,12 +114,12 @@ def _digit_runs(text: str) -> list[str]:
     return re.findall(r"\d+", text)
 
 
-def test_progressivo() -> None:
-    assert progressivo(0) == "00000"
-    assert progressivo(35) == "0000Z"
-    assert progressivo(36) == "00010"
+def test_file_number() -> None:
+    assert file_number(0) == "00000"
+    assert file_number(35) == "0000Z"
+    assert file_number(36) == "00010"
     with pytest.raises(ValueError):
-        progressivo(36**5)
+        file_number(36**5)
 
 
 # --- dataset ---------------------------------------------------------------------------------
@@ -139,55 +131,26 @@ def test_dataset_is_deterministic() -> None:
 
 def test_dataset_labels_match_content() -> None:
     config = DatasetConfig(n_invoices=2000, n_suppliers=20, error_rate=0.1,
-                           duplicate_rate=0.05, fraud_rate=0.1, seed=11)
+                           duplicate_rate=0.05, seed=11)
     dataset = generate_dataset(config)
     items = dataset.invoices
     assert len(items) == 2000
     assert len({i.file_id for i in items}) == len(items)
     counts = Counter(i.label for i in items)
     assert counts["duplicate"] == 100
-    assert counts["error"] > 0 and counts["fraud"] > 0
+    assert counts["error"] > 0
 
     by_id = {i.file_id: i for i in items}
-    registry = {s.party.partita_iva: s for s in dataset.suppliers}
     for item in items:
         if item.label == "error":
             assert item.kind in broken_rules(item.invoice)
             continue
-        assert broken_rules(item.invoice) == set(), item  # ok, duplicates and frauds add up
+        assert broken_rules(item.invoice) == set(), item  # ok and duplicates add up
         if item.label == "duplicate":
             original = by_id[item.duplicate_of]
             assert original.label == "ok"
             assert item.invoice.lines == original.invoice.lines
-            assert item.invoice.cedente == original.invoice.cedente
-        elif item.label == "fraud":
-            vat = item.invoice.cedente.partita_iva
-            if item.kind in ("iban_change", "outlier_amount"):
-                supplier = registry[vat]
-                same_iban = item.invoice.payments[0].iban == supplier.iban
-                assert same_iban == (item.kind == "outlier_amount")
-            else:
-                assert vat not in registry
-
-
-def test_outliers_are_far_above_usual_amounts() -> None:
-    dataset = generate_dataset(DatasetConfig(n_invoices=3000, fraud_rate=0.1, seed=2))
-    usual: dict[str, list[int]] = {}
-    for item in dataset.invoices:
-        if item.label == "ok":
-            key = item.invoice.cedente.partita_iva
-            usual.setdefault(key, []).append(item.invoice.importo_totale_cents or 0)
-    outliers = [i for i in dataset.invoices if i.kind == "outlier_amount"]
-    assert outliers
-    above = sum((i.invoice.importo_totale_cents or 0) > max(usual[i.invoice.cedente.partita_iva])
-                for i in outliers)
-    assert above / len(outliers) > 0.8
-
-
-def test_frauds_need_supplier_history() -> None:
-    dataset = generate_dataset(DatasetConfig(n_invoices=500, fraud_rate=1.0, error_rate=0,
-                                             duplicate_rate=0, seed=4))
-    assert Counter(i.label for i in dataset.invoices)["ok"] > 0
+            assert item.invoice.supplier == original.invoice.supplier
 
 
 # --- XML -------------------------------------------------------------------------------------
@@ -204,10 +167,10 @@ def test_xml_contains_the_invoice_data() -> None:
     root = ET.fromstring(invoice_to_xml(inv, "00001"))
     assert root.tag == f"{{{NAMESPACE}}}FatturaElettronica"
     assert root.get("versione") == "FPR12"
-    assert root.findtext(".//CedentePrestatore//IdCodice") == inv.cedente.partita_iva
-    assert root.findtext(".//DatiGeneraliDocumento/Numero") == inv.numero
+    assert root.findtext(".//CedentePrestatore//IdCodice") == inv.supplier.vat_number
+    assert root.findtext(".//DatiGeneraliDocumento/Numero") == inv.number
     total = Decimal(root.findtext(".//ImportoTotaleDocumento") or "")
-    assert total * 100 == inv.importo_totale_cents
+    assert total * 100 == inv.total_cents
     line_totals = [Decimal(e.text or "") for e in root.iter("PrezzoTotale")]
     taxable = [Decimal(e.text or "") for e in root.iter("ImponibileImporto")]
     assert sum(line_totals) == sum(taxable)

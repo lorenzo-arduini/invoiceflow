@@ -14,9 +14,9 @@ from datetime import date, timedelta
 from decimal import Decimal
 from random import Random
 
-from invoiceflow.generator.ids import random_italian_iban, random_partita_iva
 from invoiceflow.model import Invoice, Line, Party, Payment, VatSummary
 from invoiceflow.money import from_cents, to_cents
+from tools.generator.ids import random_italian_iban, random_italian_vat
 
 _V22 = Decimal("22.00")
 _V10 = Decimal("10.00")
@@ -32,7 +32,7 @@ class _ProductTemplate:
     price_decimals: int
     qty_range: tuple[int, int]
     vat_rate: Decimal
-    natura: str = ""
+    exemption_code: str = ""
 
 
 _T = _ProductTemplate
@@ -101,7 +101,7 @@ class Product:
     unit_price: Decimal
     qty_range: tuple[int, int]
     vat_rate: Decimal
-    natura: str
+    exemption_code: str
 
 
 @dataclass(frozen=True)
@@ -117,24 +117,24 @@ class SupplierProfile:
 
     @property
     def name(self) -> str:
-        return self.party.denominazione
+        return self.party.company_name
 
 
 def _random_address(rng: Random) -> dict[str, str]:
-    comune, provincia, cap = rng.choice(_CITIES)
+    city, province, postal_code = rng.choice(_CITIES)
     return {
-        "indirizzo": f"{rng.choice(_STREETS)} {rng.randint(1, 200)}",
-        "cap": cap,
-        "comune": comune,
-        "provincia": provincia,
+        "address": f"{rng.choice(_STREETS)} {rng.randint(1, 200)}",
+        "postal_code": postal_code,
+        "city": city,
+        "province": province,
     }
 
 
-def company_party(rng: Random, name: str) -> Party:
+def _company_party(rng: Random, name: str) -> Party:
     """An Italian company with a fresh, valid partita IVA (used also as codice fiscale)."""
-    vat = random_partita_iva(rng)
-    return Party(denominazione=name, id_paese="IT", partita_iva=vat, codice_fiscale=vat,
-                 nazione="IT", **_random_address(rng))
+    vat = random_italian_vat(rng)
+    return Party(company_name=name, country_code="IT", vat_number=vat, tax_code=vat,
+                 country="IT", **_random_address(rng))
 
 
 def _supplier_name(rng: Random, category: str) -> str:
@@ -149,10 +149,9 @@ def _supplier_name(rng: Random, category: str) -> str:
     return f"{base} {rng.choice(_LEGAL_FORMS)}"
 
 
-def make_supplier(rng: Random, category: str | None = None,
-                  taken_names: set[str] | None = None) -> SupplierProfile:
+def make_supplier(rng: Random, taken_names: set[str] | None = None) -> SupplierProfile:
     """A new supplier with its own catalog. Names in `taken_names` are avoided."""
-    cat = category if category is not None else rng.choice(CATEGORIES)
+    cat = rng.choice(CATEGORIES)
     taken = taken_names if taken_names is not None else set()
     name = _supplier_name(rng, cat)
     while name in taken:
@@ -166,12 +165,12 @@ def make_supplier(rng: Random, category: str | None = None,
             unit_price=Decimal(rng.randint(*t.price_range)).scaleb(-t.price_decimals),
             qty_range=t.qty_range,
             vat_rate=t.vat_rate,
-            natura=t.natura,
+            exemption_code=t.exemption_code,
         )
         for t in chosen
     )
     return SupplierProfile(
-        party=company_party(rng, name),
+        party=_company_party(rng, name),
         iban=random_italian_iban(rng),
         category=cat,
         products=products,
@@ -182,71 +181,71 @@ def make_supplier(rng: Random, category: str | None = None,
 
 def make_client(rng: Random) -> Party:
     """The freelancer / small business that receives all the invoices."""
-    return company_party(rng, f"Studio {rng.choice(_SURNAMES)}")
+    return _company_party(rng, f"Studio {rng.choice(_SURNAMES)}")
 
 
 def format_number(number_format: str, n: int, year: int) -> str:
     return number_format.format(n=n, y=year)
 
 
-def vat_amount_cents(imponibile_cents: int, rate: Decimal) -> int:
+def vat_amount_cents(taxable_cents: int, rate: Decimal) -> int:
     """Imposta for one DatiRiepilogo: taxable x rate / 100, rounded half up to the cent."""
-    return to_cents(from_cents(imponibile_cents) * rate / 100)
+    return to_cents(from_cents(taxable_cents) * rate / 100)
 
 
-def make_line(numero_linea: int, product: Product, quantity: Decimal) -> Line:
+def make_line(line_number: int, product: Product, quantity: Decimal) -> Line:
     return Line(
-        numero_linea=numero_linea,
-        descrizione=product.description,
-        quantita=quantity,
-        unita_misura=product.unit,
-        prezzo_unitario=product.unit_price,
-        prezzo_totale=from_cents(to_cents(quantity * product.unit_price)),
-        aliquota_iva=product.vat_rate,
-        natura=product.natura,
+        line_number=line_number,
+        description=product.description,
+        quantity=quantity,
+        unit=product.unit,
+        unit_price=product.unit_price,
+        total_price=from_cents(to_cents(quantity * product.unit_price)),
+        vat_rate=product.vat_rate,
+        exemption_code=product.exemption_code,
     )
 
 
 def summarize(lines: Sequence[Line]) -> list[VatSummary]:
-    """One DatiRiepilogo per (rate, natura), with exactly rounded Imposta."""
+    """One VAT summary per (rate, exemption code), with the VAT rounded exactly."""
     groups: dict[tuple[Decimal, str], Decimal] = {}
     for line in lines:
-        key = (line.aliquota_iva, line.natura)
-        groups[key] = groups.get(key, Decimal(0)) + line.prezzo_totale
+        key = (line.vat_rate, line.exemption_code)
+        groups[key] = groups.get(key, Decimal(0)) + line.total_price
     return [
         VatSummary(
-            aliquota_iva=rate,
-            natura=natura,
-            imponibile_cents=to_cents(imponibile),
-            imposta_cents=vat_amount_cents(to_cents(imponibile), rate),
-            esigibilita_iva="" if natura else "I",
+            vat_rate=rate,
+            exemption_code=exemption_code,
+            taxable_cents=to_cents(taxable),
+            vat_cents=vat_amount_cents(to_cents(taxable), rate),
+            vat_payability="" if exemption_code else "I",
         )
-        for (rate, natura), imponibile in sorted(groups.items())
+        for (rate, exemption_code), taxable in sorted(groups.items())
     ]
 
 
-def assemble_invoice(*, cedente: Party, cessionario: Party, data: date, numero: str,
+def assemble_invoice(*, supplier: Party, customer: Party, issue_date: date, number: str,
                      lines: Sequence[Line], iban: str, due_date: date) -> Invoice:
     """A complete, consistent invoice: summaries, total and payment derived from the lines."""
     summaries = summarize(lines)
-    total = sum(s.imponibile_cents + s.imposta_cents for s in summaries)
-    payment = Payment(modalita="MP05", data_scadenza=due_date, importo_cents=total, iban=iban)
+    total = sum(s.taxable_cents + s.vat_cents for s in summaries)
+    payment = Payment(method="MP05", due_date=due_date, amount_cents=total, iban=iban)
     return Invoice(
-        tipo_documento="TD01",
-        divisa="EUR",
-        data=data,
-        numero=numero,
-        importo_totale_cents=total,
-        cedente=cedente,
-        cessionario=cessionario,
+        document_type="TD01",
+        currency="EUR",
+        issue_date=issue_date,
+        number=number,
+        total_cents=total,
+        supplier=supplier,
+        customer=customer,
         lines=list(lines),
         vat_summary=summaries,
         payments=[payment],
     )
 
 
-def make_invoice(rng: Random, supplier: SupplierProfile, client: Party, data: date,
-                 numero: str) -> Invoice:
+def make_invoice(rng: Random, supplier: SupplierProfile, client: Party, issue_date: date,
+                 number: str) -> Invoice:
     """A correct invoice from `supplier` to `client`, with 1-4 lines from its catalog."""
     lines = []
     for i in range(rng.randint(1, 4)):
@@ -254,11 +253,11 @@ def make_invoice(rng: Random, supplier: SupplierProfile, client: Party, data: da
         quantity = Decimal(rng.randint(*product.qty_range))
         lines.append(make_line(i + 1, product, quantity))
     return assemble_invoice(
-        cedente=supplier.party,
-        cessionario=client,
-        data=data,
-        numero=numero,
+        supplier=supplier.party,
+        customer=client,
+        issue_date=issue_date,
+        number=number,
         lines=lines,
         iban=supplier.iban,
-        due_date=data + timedelta(days=supplier.payment_days),
+        due_date=issue_date + timedelta(days=supplier.payment_days),
     )

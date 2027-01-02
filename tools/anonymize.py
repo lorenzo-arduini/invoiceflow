@@ -1,6 +1,6 @@
 """Makes anonymized copies of real invoices (.xml, .xml.p7m and .pdf).
 
-    python -m invoiceflow.anonymize data/originals data/real/xml
+    python -m tools.anonymize data/originals data/real/xml
 
 The originals are only read. XML copies go to the target folder as plain .xml: a .p7m is
 unwrapped first, so its signature and the signer's certificate are left behind. PDFs are rebuilt
@@ -12,7 +12,7 @@ The idea is an allow-list. Each value in the invoice is either
 - REMOVED, which is what happens to anything else, including fields we did not think of.
 
 Replacements are consistent: with the same secret key, one real supplier always gets the same
-fake VAT number, name and IBAN, so the duplicate and anti-fraud rules still work on the copies.
+fake VAT number, name and IBAN, so the duplicate search still works on the copies.
 Fake identifiers have valid check digits, and an original with a wrong check digit gets a
 fake with a wrong one, so the checks give the same answer. The key stays in data/ (git-ignored):
 without it, the fake values cannot be traced back to the real ones.
@@ -22,8 +22,7 @@ stay valid for the official schema, and no original name, VAT number, tax code, 
 may appear in it. A file that fails is reported and no copy is written.
 
 Dates, amounts and invoice numbers remain, so a copy can still be recognised by someone who
-knows that invoice: use only invoices you have permission to use. Fake names are unrelated to
-the real ones, so the clone-supplier rule cannot be measured on anonymized copies.
+knows that invoice: use only invoices you have permission to use.
 """
 
 import argparse
@@ -36,13 +35,13 @@ from string import ascii_lowercase, ascii_uppercase, digits
 
 from lxml import etree
 
-from invoiceflow.checks import iban_is_valid, partita_iva_is_valid
+from invoiceflow.checks import iban_is_valid, italian_vat_is_valid
 from invoiceflow.checks.schema import schema_findings
-from invoiceflow.generator.ids import random_italian_iban, random_partita_iva
 from invoiceflow.importers.p7m import extract_xml
 from invoiceflow.importers.xml_parser import InvoiceFormatError, parse_invoices
 from invoiceflow.model import Invoice, Party
-from invoiceflow.pdf_redact import Fakes, redact_pdf
+from tools.generator.ids import random_italian_iban, random_italian_vat
+from tools.pdf_redact import Fakes, redact_pdf
 
 _KEPT_FIELDS = """
     FormatoTrasmissione IdPaese RegimeFiscale Nazione TipoDocumento Divisa Data Numero
@@ -88,7 +87,7 @@ class Anonymizer(Fakes):
         return Random(int.from_bytes(self._digest(kind, value), "big"))
 
     def vat_number(self, value: str) -> str:
-        fake = random_partita_iva(self._rng("vat", value.strip().upper()))
+        fake = random_italian_vat(self._rng("vat", value.strip().upper()))
         return fake if _is_valid_or_foreign_vat(value) else _wrong_last_digit(fake)
 
     def tax_code(self, value: str) -> str:
@@ -209,8 +208,8 @@ def known_names(paths: list[Path], anonymizer: Anonymizer) -> dict[str, str]:
         except (ValueError, OSError):
             continue  # reported when this file is anonymized
         for invoice in invoices:
-            for party in (invoice.cedente, invoice.cessionario):
-                found = companies if party.denominazione else people
+            for party in (invoice.supplier, invoice.customer):
+                found = companies if party.company_name else people
                 for real, fake in _party_names(party, anonymizer).items():
                     found[real.casefold()] = fake
     # a sole trader can be "Mario Rossi" as a company and as a person: the printed
@@ -219,17 +218,17 @@ def known_names(paths: list[Path], anonymizer: Anonymizer) -> dict[str, str]:
 
 
 def _party_names(party: Party, anonymizer: Anonymizer) -> dict[str, str]:
-    owner = party.partita_iva or party.codice_fiscale
-    if party.denominazione:
-        fake = anonymizer.word("Denominazione", owner or party.denominazione)
-        return {party.denominazione: f"Azienda {fake}"}
-    first = anonymizer.word("Nome", party.nome)
-    last = anonymizer.word("Cognome", party.cognome)
+    owner = party.vat_number or party.tax_code
+    if party.company_name:
+        fake = anonymizer.word("Denominazione", owner or party.company_name)
+        return {party.company_name: f"Azienda {fake}"}
+    first = anonymizer.word("Nome", party.first_name)
+    last = anonymizer.word("Cognome", party.last_name)
     return {
-        f"{party.nome} {party.cognome}": f"{first} {last}",
-        f"{party.cognome} {party.nome}": f"{last} {first}",
-        party.nome: first,  # the SdI view prints them on separate lines
-        party.cognome: last,
+        f"{party.first_name} {party.last_name}": f"{first} {last}",
+        f"{party.last_name} {party.first_name}": f"{last} {first}",
+        party.first_name: first,  # the SdI view prints them on separate lines
+        party.last_name: last,
     }
 
 
@@ -306,25 +305,25 @@ def _verify(original: bytes, invoices: list[Invoice], copy: bytes, forbidden: se
 def _facts(invoice: Invoice) -> tuple[object, ...]:
     """What anonymizing must not change."""
     return (
-        invoice.tipo_documento,
-        invoice.divisa,
-        invoice.data,
-        invoice.numero,
-        invoice.importo_totale_cents,
-        (invoice.ritenuta_cents, invoice.bollo_cents, invoice.arrotondamento_cents),
-        invoice.casse,
-        invoice.sconti,
-        [(x.numero_linea, x.quantita, x.prezzo_unitario, x.prezzo_totale, x.aliquota_iva,
-          x.natura, x.sconti) for x in invoice.lines],
-        [(x.aliquota_iva, x.imponibile_cents, x.imposta_cents, x.natura, x.arrotondamento)
+        invoice.document_type,
+        invoice.currency,
+        invoice.issue_date,
+        invoice.number,
+        invoice.total_cents,
+        (invoice.withholding_cents, invoice.stamp_duty_cents, invoice.rounding_cents),
+        invoice.pension_contributions,
+        invoice.adjustments,
+        [(x.line_number, x.quantity, x.unit_price, x.total_price, x.vat_rate,
+          x.exemption_code, x.adjustments) for x in invoice.lines],
+        [(x.vat_rate, x.taxable_cents, x.vat_cents, x.exemption_code, x.rounding)
          for x in invoice.vat_summary],
-        [(x.modalita, x.data_scadenza, x.importo_cents) for x in invoice.payments],
+        [(x.method, x.due_date, x.amount_cents) for x in invoice.payments],
     )
 
 
 def _is_valid_or_foreign_vat(value: str) -> bool:
     value = value.strip()
-    return partita_iva_is_valid(value) or not (len(value) == 11 and value.isdigit())
+    return italian_vat_is_valid(value) or not (len(value) == 11 and value.isdigit())
 
 
 def _wrong_last_digit(value: str) -> str:
