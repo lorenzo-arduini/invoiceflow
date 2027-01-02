@@ -10,7 +10,7 @@ This would mean that also the dashboard will need to be modified.
 ### STEP 2
 
 Finish ordinary FatturaPA, the main format for invoices between Italian businesses.
-- Store discounts, pension contributions, stamp duty and rounding in the archive, and show them in the dashboard.
+- (done, Dec 2026) Store discounts, pension contributions, stamp duty and rounding in the archive, and show them in the dashboard.
 - Keep the original file of every invoice, also the ones dropped on the dashboard.
 - Add a version number to the database, so it upgrades without being deleted.
 
